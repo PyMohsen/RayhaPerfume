@@ -650,6 +650,7 @@ def payment_callback_view(request):
 
     if payment_session.payment_method == Order.PaymentMethod.SNAPPPAY:
         if payment_session.status == PaymentSession.Status.FAILED:
+            _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
 
         snapp_state = callback_data.get('state', '').strip().upper()
@@ -669,20 +670,24 @@ def payment_callback_view(request):
             SnappPayService().mark_mock_failed(payment_session.snapppay_payment_token)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
+            _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
 
         try:
             order = _verify_and_create_snapppay_order(payment_session)
         except SnappPayTimeoutError as exc:
             logger.warning('SnappPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
+            _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except SnappPayError as exc:
             logger.error('SnappPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
+            _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except (DatabaseError, ValueError) as exc:
             logger.exception('SnappPay order creation failed for session %s: %s', payment_session.session_key, exc)
+            _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
 
         try:
@@ -833,6 +838,30 @@ def payment_callback_view(request):
         pass
 
     return redirect('orders:payment_result', order_number=order.order_number)
+
+
+def _restore_snapppay_cart(request, payment_session):
+    """Restore checkout items if the gateway return arrived without the original session."""
+    cart = Cart(request)
+    if cart:
+        return
+
+    restored_items = {}
+    for item in payment_session.items_data or []:
+        variant_id = item.get('variant_id')
+        try:
+            quantity = int(item.get('quantity') or 0)
+        except (TypeError, ValueError):
+            continue
+        if variant_id and quantity > 0:
+            restored_items[str(variant_id)] = {
+                'quantity': quantity,
+                'price': item.get('price', 0),
+            }
+
+    if restored_items:
+        cart.cart.update(restored_items)
+        cart.save()
 
 
 def payment_failure_view(request):
