@@ -175,6 +175,18 @@
     object-fit: contain;
     margin-right: 0.5rem;
 }
+.pay-method-logo-snapppay {
+    width: 40px;
+    height: 40px;
+    max-width: 40px;
+}
+@media (max-width: 480px) {
+    .pay-method-logo-snapppay {
+        width: 32px;
+        height: 32px;
+        max-width: 32px;
+    }
+}
 .pay-btn-submit {
     display: flex;
     align-items: center;
@@ -273,13 +285,23 @@
                     <label>روش پرداخت *</label>
                     <div class="pay-methods-grid">
                         <!-- درگاه بانکی سپ -->
-                        <label class="pay-method-card {% if form.payment_method.value != 'torobpay' %}active{% endif %}" id="card-method-sep">
-                            <input type="radio" name="payment_method" value="sep" {% if form.payment_method.value != 'torobpay' %}checked{% endif %}>
+                        <label class="pay-method-card {% if form.payment_method.value != 'torobpay' and form.payment_method.value != 'snapppay' %}active{% endif %}" id="card-method-sep">
+                            <input type="radio" name="payment_method" value="sep" {% if form.payment_method.value != 'torobpay' and form.payment_method.value != 'snapppay' %}checked{% endif %}>
                             <div class="pay-method-info">
                                 <span class="pay-method-title">درگاه بانکی سپ (پرداخت الکترونیک سامان)</span>
                                 <span class="pay-method-subtitle">پرداخت آنلاین با کلیه کارت‌های شتاب</span>
                             </div>
                             <img src="{% static 'images/SepLogo.png' %}" alt="درگاه سپ" class="pay-method-logo">
+                        </label>
+
+                        <!-- پرداخت اقساطی و اعتباری اسنپ‌پی -->
+                        <label class="pay-method-card {% if form.payment_method.value == 'snapppay' %}active{% endif %}" id="card-method-snapppay" data-eligible-url="{% url 'pay_snapppay_eligible' %}" style="display: none;">
+                            <input type="radio" name="payment_method" value="snapppay" {% if form.payment_method.value == 'snapppay' %}checked{% endif %}>
+                            <div class="pay-method-info">
+                                <span class="pay-method-title" id="snapppay-method-title"></span>
+                                <span class="pay-method-subtitle" id="snapppay-method-description"></span>
+                            </div>
+                            <img src="{% static 'images/SnappPayLogo.svg' %}" alt="اسنپ‌پی" class="pay-method-logo pay-method-logo-snapppay">
                         </label>
 
                         <!-- پرداخت اعتباری ترب‌پی -->
@@ -337,12 +359,87 @@
 document.addEventListener('DOMContentLoaded', function () {
     var amountInput = document.getElementById('id_amount');
     var wordsDisplay = document.getElementById('amount-words');
-    var radioSep = document.getElementById('card-method-sep');
-    var radioTorob = document.getElementById('card-method-torob');
+    var snappCard = document.getElementById('card-method-snapppay');
+    var snappTitle = document.getElementById('snapppay-method-title');
+    var snappDesc = document.getElementById('snapppay-method-description');
+    var methodCards = document.querySelectorAll('.pay-method-card');
     var radios = document.querySelectorAll('input[name="payment_method"]');
     var chips = document.querySelectorAll('.pay-quick-chip');
     var form = document.getElementById('direct-pay-form');
     var submitBtn = document.getElementById('submit-btn');
+    var snappEligibleTimer = null;
+    var snappAbortController = null;
+    var snappRequestSeq = 0;
+
+    function updateCardActiveStates() {
+        methodCards.forEach(function (card) {
+            var input = card.querySelector('input[type="radio"]');
+            card.classList.toggle('active', Boolean(input && input.checked));
+        });
+    }
+
+    function hideSnappPayCard() {
+        if (!snappCard) return;
+        snappCard.style.display = 'none';
+        var snappRadio = snappCard.querySelector('input[type="radio"]');
+        if (snappRadio && snappRadio.checked) {
+            var sepRadio = document.querySelector('#card-method-sep input[type="radio"]');
+            if (sepRadio) sepRadio.checked = true;
+            updateCardActiveStates();
+        }
+    }
+
+    function checkSnappPayEligibility(cleanAmount) {
+        if (!snappCard) return;
+        var eligibleUrl = snappCard.getAttribute('data-eligible-url');
+        var numericAmount = parseInt(cleanAmount, 10);
+        if (!eligibleUrl || !cleanAmount || isNaN(numericAmount) || numericAmount < 1000) {
+            hideSnappPayCard();
+            return;
+        }
+
+        snappRequestSeq += 1;
+        var requestSeq = snappRequestSeq;
+        if (snappAbortController) {
+            snappAbortController.abort();
+        }
+        snappAbortController = ('AbortController' in window) ? new AbortController() : null;
+
+        fetch(eligibleUrl + '?amount=' + encodeURIComponent(String(numericAmount)), {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            signal: snappAbortController ? snappAbortController.signal : undefined
+        })
+        .then(function (res) { return res.ok ? res.json() : { eligible: false }; })
+        .then(function (data) {
+            if (requestSeq !== snappRequestSeq) return;
+            if (data && data.eligible === true) {
+                if (snappTitle) snappTitle.textContent = data.title_message || '';
+                if (snappDesc) {
+                    snappDesc.textContent = data.description || '';
+                    snappDesc.style.display = data.description ? 'block' : 'none';
+                }
+                snappCard.style.display = 'flex';
+                updateCardActiveStates();
+            } else {
+                hideSnappPayCard();
+            }
+        })
+        .catch(function (err) {
+            if (err && err.name === 'AbortError') return;
+            if (requestSeq === snappRequestSeq) hideSnappPayCard();
+        });
+    }
+
+    function scheduleSnappPayCheck(cleanAmount, immediate) {
+        if (snappEligibleTimer) clearTimeout(snappEligibleTimer);
+        if (immediate) {
+            checkSnappPayEligibility(cleanAmount);
+        } else {
+            snappEligibleTimer = setTimeout(function () {
+                checkSnappPayEligibility(cleanAmount);
+            }, 300);
+        }
+    }
 
     // تابع تبدیل عدد به حروف فارسی
     function numToPersianWords(num) {
@@ -388,7 +485,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     // نرمال‌سازی و قالب‌بندی با کاما
-    function formatAmountInput() {
+    function formatAmountInput(immediateCheck) {
         var raw = amountInput.value;
         // تبدیل ارقام فارسی به انگلیسی و حذف کاراکترهای اضافه
         var persianDigits = '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩';
@@ -404,17 +501,19 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!clean) {
             amountInput.value = '';
             wordsDisplay.textContent = '';
+            scheduleSnappPayCheck('', true);
             return;
         }
         var num = parseInt(clean, 10);
         amountInput.value = num.toLocaleString('en-US');
         wordsDisplay.textContent = 'مبلغ به حروف: ' + numToPersianWords(num);
+        scheduleSnappPayCheck(clean, Boolean(immediateCheck));
     }
 
     if (amountInput) {
-        amountInput.addEventListener('input', formatAmountInput);
+        amountInput.addEventListener('input', function () { formatAmountInput(false); });
         if (amountInput.value) {
-            formatAmountInput();
+            formatAmountInput(true);
         }
     }
 
@@ -423,17 +522,15 @@ document.addEventListener('DOMContentLoaded', function () {
         chip.addEventListener('click', function () {
             var amt = this.getAttribute('data-amount');
             amountInput.value = amt;
-            formatAmountInput();
+            formatAmountInput(true);
         });
     });
 
     // جابجایی استایل انتخاب روش پرداخت
     radios.forEach(function (radio) {
-        radio.addEventListener('change', function () {
-            if (radioSep) radioSep.classList.toggle('active', radioSep.querySelector('input').checked);
-            if (radioTorob) radioTorob.classList.toggle('active', radioTorob.querySelector('input').checked);
-        });
+        radio.addEventListener('change', updateCardActiveStates);
     });
+    updateCardActiveStates();
 
     // وضعیت دکمه در زمان ارسال فرم
     if (form) {

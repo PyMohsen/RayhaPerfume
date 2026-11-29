@@ -4420,8 +4420,8 @@ body.drawer-open {
     color: var(--gray-500);
     font-size: 12px;
     font-weight: 400;
-    line-height: 1.5;
-    white-space: nowrap;
+    line-height: 1.55;
+    white-space: normal;
 }
 
 .payment-method-logo {
@@ -4436,12 +4436,19 @@ body.drawer-open {
     flex-basis: 48px;
 }
 
+.payment-method-logo-snapppay {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+}
+
 @media (max-width: 480px) {
-    .payment-method-option { gap: .65rem; min-height: 78px; padding: .8rem 0; }
+    .payment-method-option { gap: 12px; min-height: 78px; padding: .8rem 0; }
     .payment-method-logo { width: 48px; height: 44px; flex-basis: 48px; }
     .payment-method-logo-torob { width: 42px; flex-basis: 42px; }
+    .payment-method-logo-snapppay { width: 32px; height: 32px; flex-basis: 32px; }
     .payment-method-title { font-size: var(--font-size-sm); }
-    .payment-method-description { font-size: 10px; }
+    .payment-method-description { font-size: 11px; }
 }
 
 /* TorobPay installment information on the product page */
@@ -4478,6 +4485,58 @@ body.drawer-open {
     .torob-installment-card { gap: .85rem; padding: 1rem; }
     .torob-installment-mark { width: 54px; height: 54px; flex-basis: 54px; }
     .torob-installment-copy p, .torob-installment-copy p:first-child { font-size: .95rem; }
+}
+
+/* SnappPay dynamic installment information on the product page (per SnappPay PDP Guidelines) */
+.snapppay-installment-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: .75rem;
+    margin-bottom: 1rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid #EBECF2;
+    border-radius: 16px;
+    background: #FFFFFF;
+    transition: border-color var(--transition-fast);
+}
+
+.snapppay-installment-card:hover {
+    border-color: #D2D4DD;
+}
+
+.snapppay-installment-mark {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 40px;
+    object-fit: contain;
+}
+
+.snapppay-installment-copy {
+    min-width: 0;
+}
+
+.snapppay-installment-title {
+    margin: 0 0 .25rem 0;
+    color: #1A1C23;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.5;
+}
+
+.snapppay-installment-desc {
+    margin: 0;
+    color: #616475;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.55;
+}
+
+@media (max-width: 480px) {
+    .snapppay-installment-card { gap: 12px; padding: .9rem 1rem; }
+    .snapppay-installment-mark { width: 32px; height: 32px; flex-basis: 32px; }
+    .snapppay-installment-title { font-size: 14px; }
+    .snapppay-installment-desc { font-size: 12px; }
 }
 
 /* ============================================

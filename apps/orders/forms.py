@@ -115,6 +115,7 @@ class DirectPaymentForm(forms.Form):
         choices=(
             ('sep', 'درگاه بانکی سپ'),
             ('torobpay', 'پرداخت اعتباری ترب‌پی'),
+            ('snapppay', 'پرداخت اقساطی و اعتباری اسنپ‌پی'),
         ),
         initial='sep',
         widget=forms.RadioSelect(attrs={'class': 'payment-method-radio'}),

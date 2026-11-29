@@ -209,7 +209,13 @@ def notify_admin_new_order(order_or_id: Union[int, Any]) -> None:
     protocol = 'http' if getattr(settings, 'DEBUG', False) else 'https'
     admin_url = f'{protocol}://{domain}/admin/orders/order/{order.id}/change/'
 
-    ref_info = order.ref_id or order.payment_ref_num or order.torob_transaction_id or '-'
+    ref_info = (
+        order.ref_id
+        or order.payment_ref_num
+        or order.torob_transaction_id
+        or order.snapppay_transaction_id
+        or '-'
+    )
 
     text = (
         '🛍 ثبت سفارش جدید در رایحه پرفیوم\n'
@@ -335,7 +341,13 @@ def notify_admin_order_cancelled(order_or_id: Union[int, Any]) -> None:
     protocol = 'http' if getattr(settings, 'DEBUG', False) else 'https'
     admin_url = f'{protocol}://{domain}/admin/orders/order/{order.id}/change/'
 
-    ref_info = order.ref_id or order.payment_ref_num or order.torob_transaction_id or '-'
+    ref_info = (
+        order.ref_id
+        or order.payment_ref_num
+        or order.torob_transaction_id
+        or order.snapppay_transaction_id
+        or '-'
+    )
 
     text = (
         '🚫 لغو سفارش توسط مشتری\n'
@@ -376,7 +388,13 @@ def notify_admin_direct_payment(payment_or_id: Union[int, Any]) -> None:
     admin_url = f'{protocol}://{domain}/admin/orders/directpayment/{payment.id}/change/'
 
     user_name = payment.user.get_full_name() or payment.user.phone_number
-    ref_info = payment.ref_id or payment.payment_ref_num or payment.torob_transaction_id or '-'
+    ref_info = (
+        payment.ref_id
+        or payment.payment_ref_num
+        or payment.torob_transaction_id
+        or payment.snapppay_transaction_id
+        or '-'
+    )
     desc_line = f'📝 توضیحات پرداخت: {payment.description.strip()}\n' if payment.description else ''
 
     text = (

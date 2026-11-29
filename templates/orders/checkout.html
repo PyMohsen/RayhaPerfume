@@ -105,6 +105,18 @@
                         </span>
                         <img class="payment-method-logo payment-method-logo-sep" src="{% static 'images/SepLogo.png' %}" alt="لوگوی پرداخت الکترونیک سامان">
                     </label>
+                    {% if snapppay_eligible %}
+                    <label class="payment-method-option">
+                        <input type="radio" name="payment_method" value="snapppay">
+                        <span class="payment-method-copy">
+                            <span class="payment-method-title">{{ snapppay_title }}</span>
+                            {% if snapppay_description %}
+                            <span class="payment-method-description">{{ snapppay_description }}</span>
+                            {% endif %}
+                        </span>
+                        <img class="payment-method-logo payment-method-logo-snapppay" src="{% static 'images/SnappPayLogo.svg' %}" alt="لوگوی اسنپ‌پی">
+                    </label>
+                    {% endif %}
                     {% if torobpay_eligible %}
                     <label class="payment-method-option">
                         <input type="radio" name="payment_method" value="torobpay">

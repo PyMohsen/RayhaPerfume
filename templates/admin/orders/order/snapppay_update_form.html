@@ -1,0 +1,122 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block content %}
+<div style="max-width: 820px; margin: 20px auto; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 24px; direction: rtl;">
+    <h1 style="margin-top: 0; color: #1f2937; font-size: 20px;">ویرایش مبلغ و اقلام سفارش در اسنپ‌پی (Update)</h1>
+    <div style="background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 14px 16px; border-radius: 8px; margin-bottom: 18px; line-height: 1.7;">
+        <strong>توجه مهم:</strong> طبق مستندات اسنپ‌پی، عملیات <code>Update</code> <strong>برگشت‌ناپذیر</strong> است و مبلغ جدید باید اکیداً <strong>کمتر از مبلغ فعلی سفارش</strong> ({{ order.final_price }} تومان) باشد. در صورت صفر کردن تعداد یک محصول، آن کالا به‌صورت کامل از سبد خرید ارسالی به اسنپ‌پی حذف می‌شود.
+    </div>
+
+    {% if error_message %}
+    <div style="background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; padding: 12px 14px; border-radius: 8px; margin-bottom: 16px;">
+        {{ error_message }}
+    </div>
+    {% endif %}
+
+    <form method="post" id="snapppay-update-form">
+        {% csrf_token %}
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 18px;">
+            <thead>
+                <tr style="background: #f9fafb;">
+                    <th style="text-align: right; padding: 10px; border-bottom: 1px solid #e5e7eb;">محصول</th>
+                    <th style="text-align: right; padding: 10px; border-bottom: 1px solid #e5e7eb;">قیمت واحد (تومان)</th>
+                    <th style="text-align: right; padding: 10px; border-bottom: 1px solid #e5e7eb;">تخفیف واحد (٪)</th>
+                    <th style="text-align: right; padding: 10px; border-bottom: 1px solid #e5e7eb;">تعداد فعلی</th>
+                    <th style="text-align: right; padding: 10px; border-bottom: 1px solid #e5e7eb;">تعداد جدید (۰ = حذف)</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in item_rows %}
+                <tr>
+                    <td style="padding: 10px; border-bottom: 1px solid #f3f4f6;">{{ row.item.perfume_name }} ({{ row.item.size }}ml)</td>
+                    <td style="padding: 10px; border-bottom: 1px solid #f3f4f6;">{{ row.item.price }}</td>
+                    <td style="padding: 10px; border-bottom: 1px solid #f3f4f6;">{{ row.item.discount_percent }}%</td>
+                    <td style="padding: 10px; border-bottom: 1px solid #f3f4f6;">{{ row.item.quantity }}</td>
+                    <td style="padding: 10px; border-bottom: 1px solid #f3f4f6;">
+                        <input
+                            type="number"
+                            name="qty_{{ row.item.pk }}"
+                            value="{{ row.submitted_qty }}"
+                            min="0"
+                            max="{{ row.item.quantity }}"
+                            required
+                            class="snapppay-qty-input"
+                            data-price="{{ row.item.price }}"
+                            data-discount-percent="{{ row.item.discount_percent }}"
+                            style="width: 90px; padding: 6px 8px;"
+                        >
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 18px;">
+            <div>
+                <label for="id_shipping_cost" style="display: block; font-weight: 600; margin-bottom: 6px;">هزینه ارسال جدید (تومان)</label>
+                <input type="number" id="id_shipping_cost" name="shipping_cost" value="{{ shipping_cost }}" min="0" required style="width: 100%; padding: 8px;">
+            </div>
+            <div>
+                <label for="id_coupon_discount" style="display: block; font-weight: 600; margin-bottom: 6px;">تخفیف کد تخفیف جدید (تومان)</label>
+                <input type="number" id="id_coupon_discount" name="coupon_discount" value="{{ coupon_discount }}" min="0" required style="width: 100%; padding: 8px;">
+            </div>
+        </div>
+
+        <div style="background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 8px; padding: 14px 16px; margin-bottom: 18px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
+            <span>مبلغ فعلی سفارش: <strong>{{ order.final_price }} تومان</strong></span>
+            <span>مبلغ جدید محاسبه‌شده: <strong id="snapppay-new-final-preview">{{ order.final_price }} تومان</strong></span>
+        </div>
+
+        <div style="margin-bottom: 18px; padding: 12px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px;">
+            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: #991b1b;">
+                <input type="checkbox" name="confirm_irreversible" value="on" required>
+                <span>تأیید می‌کنم این ویرایش در اسنپ‌پی برگشت‌ناپذیر است و مبالغ جدید مورد تأیید است.</span>
+            </label>
+        </div>
+
+        <div style="display: flex; gap: 10px; align-items: center;">
+            <button type="submit" class="button default" style="padding: 10px 18px; border-radius: 6px; cursor: pointer; font-weight: 600;">
+                تأیید و ارسال Update به اسنپ‌پی
+            </button>
+            <a href="{{ back_url }}" class="button" style="padding: 10px 16px; border-radius: 6px; text-decoration: none;">بازگشت</a>
+        </div>
+    </form>
+</div>
+
+<script>
+(function () {
+    var qtyInputs = document.querySelectorAll('.snapppay-qty-input');
+    var shippingInput = document.getElementById('id_shipping_cost');
+    var couponInput = document.getElementById('id_coupon_discount');
+    var preview = document.getElementById('snapppay-new-final-preview');
+
+    function recalc() {
+        var total = 0;
+        var itemDiscount = 0;
+        qtyInputs.forEach(function (input) {
+            var qty = parseInt(input.value || '0', 10);
+            if (isNaN(qty) || qty < 0) qty = 0;
+            var price = parseInt(input.getAttribute('data-price') || '0', 10);
+            var pct = parseInt(input.getAttribute('data-discount-percent') || '0', 10);
+            total += price * qty;
+            if (pct > 0) {
+                itemDiscount += Math.floor((price * pct) / 100) * qty;
+            }
+        });
+        var shipping = parseInt((shippingInput && shippingInput.value) || '0', 10) || 0;
+        var coupon = parseInt((couponInput && couponInput.value) || '0', 10) || 0;
+        var finalAmount = total - itemDiscount - coupon + shipping;
+        if (preview) {
+            preview.textContent = finalAmount.toLocaleString('en-US') + ' تومان';
+            preview.style.color = (finalAmount > 0 && finalAmount < {{ order.final_price }}) ? '#065f46' : '#dc2626';
+        }
+    }
+
+    qtyInputs.forEach(function (inp) { inp.addEventListener('input', recalc); });
+    if (shippingInput) shippingInput.addEventListener('input', recalc);
+    if (couponInput) couponInput.addEventListener('input', recalc);
+    recalc();
+})();
+</script>
+{% endblock %}

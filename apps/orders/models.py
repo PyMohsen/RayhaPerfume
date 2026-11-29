@@ -27,6 +27,7 @@ class Order(models.Model):
     class PaymentMethod(models.TextChoices):
         SEP = 'sep', 'درگاه بانکی سپ'
         TOROBPAY = 'torobpay', 'ترب‌پی (پرداخت اعتباری)'
+        SNAPPPAY = 'snapppay', 'اسنپ‌پی (پرداخت ۴ قسطه و اعتباری)'
 
     class Status(models.TextChoices):
         PROCESSING = 'processing', 'در حال پردازش'
@@ -93,6 +94,23 @@ class Order(models.Model):
         max_length=100,
         blank=True,
         verbose_name='شناسه تراکنش ترب‌پی',
+    )
+    snapppay_payment_token = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name='توکن پرداخت اسنپ‌پی',
+    )
+    snapppay_transaction_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        unique=True,
+        verbose_name='شناسه تراکنش اسنپ‌پی',
+    )
+    snapppay_cart_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name='شناسه سبد اسنپ‌پی',
     )
     payment_ref_num = models.CharField(
         max_length=50,
@@ -169,6 +187,11 @@ class Order(models.Model):
     def generate_order_number():
         """تولید شماره سفارش یکتا"""
         return f'RP-{uuid.uuid4().hex[:8].upper()}'
+
+    @staticmethod
+    def generate_snapppay_transaction_id():
+        """تولید شناسه تراکنش یکتا مطابق الزامات اسنپ‌پی (۱۰ کاراکتر شامل حروف)"""
+        return f'SP{uuid.uuid4().hex[:8].upper()}'
 
     @property
     def can_cancel(self):
@@ -369,6 +392,14 @@ class PaymentSession(models.Model):
 
     payment_token = models.CharField(max_length=200, blank=True, verbose_name='توکن سپ')
     torob_payment_token = models.CharField(max_length=200, blank=True, verbose_name='توکن ترب‌پی')
+    snapppay_payment_token = models.CharField(max_length=500, blank=True, verbose_name='توکن اسنپ‌پی')
+    snapppay_transaction_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        unique=True,
+        verbose_name='شناسه تراکنش اسنپ‌پی',
+    )
 
     status = models.CharField(
         max_length=20,
@@ -500,6 +531,20 @@ class DirectPayment(models.Model):
         verbose_name='شناسه تراکنش ترب‌پی'
     )
 
+    # اطلاعات درگاه اسنپ‌پی (SnappPay)
+    snapppay_payment_token = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name='توکن اسنپ‌پی'
+    )
+    snapppay_transaction_id = models.CharField(
+        max_length=100,
+        blank=True,
+        null=True,
+        unique=True,
+        verbose_name='شناسه تراکنش اسنپ‌پی'
+    )
+
     paid_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -525,6 +570,11 @@ class DirectPayment(models.Model):
     def generate_tracking_number():
         """تولید شناسه پرداخت یکتا"""
         return f'PAY-{uuid.uuid4().hex[:8].upper()}'
+
+    @staticmethod
+    def generate_snapppay_transaction_id():
+        """تولید شناسه تراکنش یکتا مطابق الزامات اسنپ‌پی (۱۰ کاراکتر شامل حروف)"""
+        return f'SD{uuid.uuid4().hex[:8].upper()}'
 
     @property
     def order_number(self):

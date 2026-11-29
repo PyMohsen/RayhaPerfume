@@ -203,6 +203,21 @@ TOROBPAY_CLIENT_SECRET = os.getenv('TOROBPAY_CLIENT_SECRET', '').strip()
 TOROBPAY_USERNAME = os.getenv('TOROBPAY_USERNAME', '').strip()
 TOROBPAY_PASSWORD = os.getenv('TOROBPAY_PASSWORD', '').strip()
 
+# SnappPay CPG credentials (leave empty to keep SnappPay unavailable).
+SNAPPPAY_BASE_URL = os.getenv('SNAPPPAY_BASE_URL', '').strip().rstrip('/')
+SNAPPPAY_CLIENT_ID = os.getenv('SNAPPPAY_CLIENT_ID', '').strip()
+SNAPPPAY_CLIENT_SECRET = os.getenv('SNAPPPAY_CLIENT_SECRET', '').strip()
+SNAPPPAY_USERNAME = os.getenv('SNAPPPAY_USERNAME', '').strip()
+SNAPPPAY_PASSWORD = os.getenv('SNAPPPAY_PASSWORD', '').strip()
+# Optional comma-separated types (POSTPAID, INSTALLMENT, FINANCING); empty = all active methods.
+SNAPPPAY_PAYMENT_METHOD_TYPES = os.getenv('SNAPPPAY_PAYMENT_METHOD_TYPES', '').strip()
+SNAPPPAY_FORCED_PAYMENT_METHOD_TYPES = os.getenv('SNAPPPAY_FORCED_PAYMENT_METHOD_TYPES', '').strip()
+SNAPPPAY_RETURN_URL = os.getenv('SNAPPPAY_RETURN_URL', '').strip()
+# Local-only test simulator; strictly disabled whenever DEBUG is False.
+SNAPPPAY_MOCK_MODE = DEBUG and (
+    os.getenv('SNAPPPAY_MOCK_MODE', 'False').strip().lower() in ('true', '1', 'yes')
+)
+
 
 # SMS.ir Settings
 SMS_API_KEY = os.getenv('SMS_API_KEY', '')

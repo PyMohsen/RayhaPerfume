@@ -68,7 +68,7 @@
             </svg>
         </div>
         <h1 style="font-size: 1.5rem; color: #b45309; margin-bottom: 0.5rem; font-weight: 700;">در حال بررسی وضعیت پرداخت</h1>
-        <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">تراکنش شما در ترب‌پی ثبت شده است. به دلیل تأخیر در پاسخ سرور ترب‌پی، تأیید نهایی نیازمند استعلام مجدد است.</p>
+        <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">تراکنش شما در {% if payment.payment_method == 'snapppay' %}اسنپ‌پی{% else %}ترب‌پی{% endif %} ثبت شده است. به دلیل تأخیر در پاسخ سرور درگاه، تأیید نهایی نیازمند استعلام مجدد است.</p>
 
         <div class="result-details" style="background: #f9fafb; border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 2rem; text-align: right; border: 1px solid #f3f4f6;">
             <div style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px dashed #e5e7eb;">
@@ -86,10 +86,17 @@
         </div>
 
         <div style="display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap;">
+            {% if payment.payment_method == 'snapppay' %}
+            <form method="POST" action="{% url 'pay_retry_snapppay' tracking_number=payment.tracking_number %}" style="display: inline;">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-primary" style="padding: 0.75rem 1.5rem; border-radius: 10px; background: #f59e0b; border-color: #f59e0b;">بررسی مجدد وضعیت از اسنپ‌پی</button>
+            </form>
+            {% else %}
             <form method="POST" action="{% url 'pay_retry_torobpay' tracking_number=payment.tracking_number %}" style="display: inline;">
                 {% csrf_token %}
                 <button type="submit" class="btn btn-primary" style="padding: 0.75rem 1.5rem; border-radius: 10px; background: #f59e0b; border-color: #f59e0b;">بررسی مجدد وضعیت از ترب‌پی</button>
             </form>
+            {% endif %}
             <a href="{% url 'core:home' %}" class="btn btn-outline" style="padding: 0.75rem 1.5rem; border-radius: 10px;">بازگشت به صفحه اصلی</a>
         </div>
 

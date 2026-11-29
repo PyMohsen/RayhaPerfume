@@ -1,18 +1,21 @@
 import logging
+import time
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login as auth_login
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.db import transaction
 from django.db import DatabaseError, IntegrityError
 from django.db.models import F
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST, require_http_methods
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from apps.accounts.models import UserAddress
 from apps.accounts.forms import UserAddressForm, IRAN_PROVINCES_CITIES
@@ -21,6 +24,7 @@ from apps.products.models import PerfumeVariant
 from .models import Order, OrderItem, CouponCode, PaymentSession, DirectPayment
 from .forms import OrderReturnForm, DirectPaymentForm
 from .sep import SepPaymentService
+from .snapppay import SnappPayError, SnappPayService, SnappPayTimeoutError
 from .torobpay import TorobPayError, TorobPayService
 from .postex import PostexTrackingService
 from .eitaayar import (
@@ -33,6 +37,154 @@ from .eitaayar import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _allocate_snapppay_tx_id(*, is_direct=False):
+    """Allocate a unique SnappPay transactionId (10 alphanumeric chars)."""
+    for _ in range(10):
+        tx_id = (
+            DirectPayment.generate_snapppay_transaction_id()
+            if is_direct
+            else Order.generate_snapppay_transaction_id()
+        )
+        exists = (
+            PaymentSession.objects.filter(snapppay_transaction_id=tx_id).exists()
+            or Order.objects.filter(snapppay_transaction_id=tx_id).exists()
+            or DirectPayment.objects.filter(snapppay_transaction_id=tx_id).exists()
+        )
+        if not exists:
+            return tx_id
+    raise RuntimeError('Could not allocate unique SnappPay transactionId.')
+
+
+def _finalize_session_to_order(payment_session, *, order_fields, stock_error_cls=ValueError):
+    """Atomically deduct stock and materialize an Order from a verified PaymentSession."""
+    with transaction.atomic():
+        payment_session = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
+        if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
+            return payment_session.order
+
+        for item_data in payment_session.items_data:
+            variant_id = item_data.get('variant_id')
+            qty = item_data.get('quantity', 1)
+            if variant_id:
+                variant = PerfumeVariant.objects.select_for_update().get(pk=variant_id)
+                if variant.stock < qty:
+                    raise stock_error_cls('موجودی سفارش تأییدشده کافی نیست؛ سفارش نیازمند بررسی است.')
+                variant.stock -= qty
+                variant.save(update_fields=['stock'])
+                if variant.stock <= 2:
+                    transaction.on_commit(lambda v_id=variant.id: notify_admin_low_stock(v_id))
+
+        order = Order.objects.create(
+            user=payment_session.user,
+            order_number=payment_session.session_key,
+            full_name=payment_session.full_name,
+            phone_number=payment_session.phone_number,
+            province=payment_session.province,
+            city=payment_session.city,
+            address=payment_session.address,
+            postal_code=payment_session.postal_code,
+            total_price=payment_session.total_price,
+            discount_amount=payment_session.discount_amount,
+            coupon_discount=payment_session.coupon_discount,
+            shipping_cost=payment_session.shipping_cost,
+            final_price=payment_session.final_price,
+            status=Order.Status.PROCESSING,
+            paid_at=timezone.now(),
+            coupon=payment_session.coupon,
+            note=payment_session.note,
+            **order_fields,
+        )
+
+        for item_data in payment_session.items_data:
+            variant_id = item_data.get('variant_id')
+            variant = PerfumeVariant.objects.filter(pk=variant_id).first() if variant_id else None
+            OrderItem.objects.create(
+                order=order,
+                variant=variant,
+                perfume_name=item_data.get('perfume_name', ''),
+                size=item_data.get('size', 0),
+                quantity=item_data.get('quantity', 1),
+                price=item_data.get('price', 0),
+                discount_percent=item_data.get('discount_percent', 0),
+            )
+
+        if order.coupon:
+            type(order.coupon).objects.filter(pk=order.coupon_id).update(
+                used_count=F('used_count') + 1
+            )
+
+        payment_session.status = PaymentSession.Status.COMPLETED
+        payment_session.order = order
+        payment_session.save(update_fields=['status', 'order', 'updated_at'])
+
+        transaction.on_commit(lambda o_id=order.id: notify_admin_new_order(o_id))
+
+    return order
+
+
+def _verify_and_create_snapppay_order(payment_session):
+    """Confirm SnappPay payment once, verify & settle, and materialize Order."""
+    if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
+        return payment_session.order
+
+    lock_key = f'snapppay_verify_lock:{payment_session.session_key}'
+    lock_acquired = cache.add(lock_key, '1', timeout=45)
+    if not lock_acquired:
+        # Another concurrent callback is already verifying; wait briefly for completion.
+        for _ in range(6):
+            time.sleep(0.5)
+            refreshed = PaymentSession.objects.select_related('order').filter(pk=payment_session.pk).first()
+            if refreshed and refreshed.status == PaymentSession.Status.COMPLETED and refreshed.order:
+                return refreshed.order
+        raise SnappPayTimeoutError('تراکنش اسنپ‌پی در حال تأیید است؛ لطفاً چند لحظه بعد دوباره بررسی کنید.')
+
+    try:
+        refreshed = PaymentSession.objects.select_related('order').get(pk=payment_session.pk)
+        if refreshed.status == PaymentSession.Status.COMPLETED and refreshed.order:
+            return refreshed.order
+
+        service = SnappPayService()
+
+        # Pre-check stock before Verify/Settle; if out of stock, try reverting before settlement.
+        for item_data in refreshed.items_data:
+            variant_id = item_data.get('variant_id')
+            qty = item_data.get('quantity', 1)
+            if variant_id:
+                variant = PerfumeVariant.objects.filter(pk=variant_id).first()
+                if not variant or variant.stock < qty:
+                    try:
+                        service.revert(refreshed.snapppay_payment_token)
+                    except SnappPayError:
+                        pass
+                    raise SnappPayError('موجودی کالای انتخابی به اتمام رسیده است؛ وجه به حساب شما بازگردانده می‌شود.')
+
+        tx_id = service.verify_and_settle_transaction(
+            payment_token=refreshed.snapppay_payment_token,
+            expected_transaction_id=refreshed.snapppay_transaction_id,
+            expected_amount_toman=refreshed.final_price,
+        )
+
+        if (
+            Order.objects.filter(snapppay_transaction_id=tx_id).exists()
+            or DirectPayment.objects.filter(snapppay_transaction_id=tx_id).exists()
+        ):
+            raise SnappPayError('این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.')
+
+        return _finalize_session_to_order(
+            refreshed,
+            order_fields={
+                'payment_method': Order.PaymentMethod.SNAPPPAY,
+                'snapppay_payment_token': refreshed.snapppay_payment_token,
+                'snapppay_transaction_id': tx_id,
+                'snapppay_cart_id': refreshed.pk,
+                'ref_id': tx_id,
+            },
+            stock_error_cls=SnappPayError,
+        )
+    finally:
+        cache.delete(lock_key)
 
 
 def _verify_and_create_torobpay_order(payment_session):
@@ -86,73 +238,16 @@ def _verify_and_create_torobpay_order(payment_session):
         except TorobPayError:
             raise payment_error
 
-    with transaction.atomic():
-        payment_session = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
-        if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
-            return payment_session.order
-
-        # Verify stock and lock variants
-        for item_data in payment_session.items_data:
-            variant_id = item_data.get('variant_id')
-            qty = item_data.get('quantity', 1)
-            if variant_id:
-                variant = PerfumeVariant.objects.select_for_update().get(pk=variant_id)
-                if variant.stock < qty:
-                    raise TorobPayError('موجودی سفارش تأییدشده کافی نیست؛ سفارش نیازمند بررسی است.')
-                variant.stock -= qty
-                variant.save(update_fields=['stock'])
-                if variant.stock <= 2:
-                    transaction.on_commit(lambda v_id=variant.id: notify_admin_low_stock(v_id))
-
-        order = Order.objects.create(
-            user=payment_session.user,
-            order_number=payment_session.session_key,
-            full_name=payment_session.full_name,
-            phone_number=payment_session.phone_number,
-            province=payment_session.province,
-            city=payment_session.city,
-            address=payment_session.address,
-            postal_code=payment_session.postal_code,
-            total_price=payment_session.total_price,
-            discount_amount=payment_session.discount_amount,
-            coupon_discount=payment_session.coupon_discount,
-            shipping_cost=payment_session.shipping_cost,
-            final_price=payment_session.final_price,
-            status=Order.Status.PROCESSING,
-            payment_method=Order.PaymentMethod.TOROBPAY,
-            torob_payment_token=payment_session.torob_payment_token,
-            torob_transaction_id=transaction_id,
-            ref_id=transaction_id,
-            paid_at=timezone.now(),
-            coupon=payment_session.coupon,
-            note=payment_session.note,
-        )
-
-        for item_data in payment_session.items_data:
-            variant_id = item_data.get('variant_id')
-            variant = PerfumeVariant.objects.filter(pk=variant_id).first() if variant_id else None
-            OrderItem.objects.create(
-                order=order,
-                variant=variant,
-                perfume_name=item_data.get('perfume_name', ''),
-                size=item_data.get('size', 0),
-                quantity=item_data.get('quantity', 1),
-                price=item_data.get('price', 0),
-                discount_percent=item_data.get('discount_percent', 0),
-            )
-
-        if order.coupon:
-            type(order.coupon).objects.filter(pk=order.coupon_id).update(
-                used_count=F('used_count') + 1
-            )
-
-        payment_session.status = PaymentSession.Status.COMPLETED
-        payment_session.order = order
-        payment_session.save(update_fields=['status', 'order', 'updated_at'])
-
-        transaction.on_commit(lambda o_id=order.id: notify_admin_new_order(o_id))
-
-    return order
+    return _finalize_session_to_order(
+        payment_session,
+        order_fields={
+            'payment_method': Order.PaymentMethod.TOROBPAY,
+            'torob_payment_token': payment_session.torob_payment_token,
+            'torob_transaction_id': transaction_id,
+            'ref_id': transaction_id,
+        },
+        stock_error_cls=TorobPayError,
+    )
 
 
 @login_required
@@ -187,6 +282,7 @@ def _checkout_context(request, address_form=None):
     shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
     total = cart.get_total_price()
     final_price = total - coupon_discount + shipping_cost
+    snapppay_eligibility = SnappPayService().check_eligibility(final_price)
     return {
         'items': items,
         'addresses': addresses,
@@ -202,6 +298,9 @@ def _checkout_context(request, address_form=None):
         'shipping_cost': shipping_cost,
         'final_price': final_price,
         'torobpay_eligible': TorobPayService().is_eligible(final_price),
+        'snapppay_eligible': snapppay_eligibility['eligible'],
+        'snapppay_title': snapppay_eligibility['title_message'],
+        'snapppay_description': snapppay_eligibility['description'],
     }
 
 
@@ -229,11 +328,13 @@ def apply_coupon_view(request):
     discount = coupon.calculate_discount(total)
     request.session['coupon_code'] = code
     shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
+    final_price = total - discount + shipping_cost
 
     return JsonResponse({
         'success': True,
         'discount': discount,
-        'final_price': total - discount + shipping_cost,
+        'final_price': final_price,
+        'snapppay': SnappPayService().check_eligibility(final_price),
         'message': f'کد تخفیف {coupon.discount_percent}% اعمال شد',
     })
 
@@ -331,6 +432,10 @@ def create_order_view(request):
         messages.error(request, 'پرداخت اعتباری ترب‌پی برای این سفارش در دسترس نیست. روش دیگری انتخاب کنید.')
         return redirect('orders:checkout')
 
+    if payment_method == Order.PaymentMethod.SNAPPPAY and not SnappPayService().is_eligible(final_price):
+        messages.error(request, 'پرداخت اقساطی و اعتباری اسنپ‌پی برای این سفارش در دسترس نیست. روش دیگری انتخاب کنید.')
+        return redirect('orders:checkout')
+
     # ساخت اطلاعات جلسه پرداخت (هیچ سفارشی در Order ساخته نمی‌شود)
     address_data = {
         'full_name': address.full_name,
@@ -352,6 +457,11 @@ def create_order_view(request):
         for item in items
     ]
     order_number = Order.generate_order_number()
+    snapppay_tx_id = (
+        _allocate_snapppay_tx_id()
+        if payment_method == Order.PaymentMethod.SNAPPPAY
+        else None
+    )
 
     payment_session = PaymentSession.objects.create(
         user=request.user,
@@ -366,12 +476,36 @@ def create_order_view(request):
         final_price=final_price,
         coupon=coupon,
         note=note,
+        snapppay_transaction_id=snapppay_tx_id,
         status=PaymentSession.Status.PENDING,
     )
 
     callback_url = request.build_absolute_uri(
         reverse('orders:payment_callback')
     )
+
+    if payment_method == Order.PaymentMethod.SNAPPPAY:
+        snapppay_return_url = getattr(settings, 'SNAPPPAY_RETURN_URL', '').strip() or callback_url
+        try:
+            result = SnappPayService().create_payment(
+                payment_session=payment_session,
+                items=items,
+                return_url=snapppay_return_url,
+            )
+        except SnappPayError as exc:
+            logger.error('SnappPay token request failed for session %s: %s', payment_session.session_key, exc)
+            payment_session.status = PaymentSession.Status.FAILED
+            payment_session.save(update_fields=['status', 'updated_at'])
+            messages.error(request, 'خطا در اتصال به اسنپ‌پی. لطفاً روش دیگری انتخاب یا دوباره تلاش کنید.')
+            return redirect('orders:checkout')
+
+        payment_session.snapppay_payment_token = result['payment_token']
+        payment_session.save(update_fields=['snapppay_payment_token', 'updated_at'])
+        return render(request, 'orders/redirect_to_gateway.html', {
+            'gateway_url': result['payment_page_url'],
+            'order': payment_session,
+            'payment_provider': 'snapppay',
+        })
 
     if payment_method == Order.PaymentMethod.TOROBPAY:
         try:
@@ -430,24 +564,80 @@ def create_order_view(request):
         return redirect('cart:detail')
 
 
+@require_http_methods(['GET'])
+def snapppay_mock_gateway_view(request):
+    """شبیه‌ساز محلی درگاه اسنپ‌پی؛ فقط در حالت DEBUG=True و SNAPPPAY_MOCK_MODE=True فعال است."""
+    service = SnappPayService()
+    if not service.mock_enabled:
+        raise Http404()
+
+    payment_token = (request.GET.get('paymentToken') or '').strip()
+    return_url = (request.GET.get('returnURL') or '').strip()
+    if not payment_token or not url_has_allowed_host_and_scheme(
+        return_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        raise Http404()
+
+    try:
+        tx_data = service.get_status(payment_token)
+    except SnappPayError as exc:
+        raise Http404() from exc
+
+    amount_rial = int(tx_data.get('amount') or 0)
+    amount_toman = amount_rial // 10
+    return render(request, 'orders/snapppay_mock_gateway.html', {
+        'payment_token': payment_token,
+        'transaction_id': tx_data.get('transactionId', ''),
+        'tx_status': str(tx_data.get('status') or 'PENDING').upper(),
+        'amount_rial': amount_rial,
+        'amount_toman': amount_toman,
+        'installment_toman': amount_toman // 4,
+        'return_url': return_url,
+    })
+
+
 @csrf_exempt
 @require_http_methods(['GET', 'POST'])
 def payment_callback_view(request):
     """دریافت نتیجه درگاه؛ سفارش فقط در صورت پرداخت قطعی و موفق ثبت می‌شود."""
     callback_data = request.POST if request.method == 'POST' else request.GET
     res_num = (callback_data.get('ResNum') or '').strip()
-    torob_transaction_id = (callback_data.get('transactionId') or '').strip()
+    callback_transaction_id = (callback_data.get('transactionId') or '').strip()
     state = callback_data.get('State', '').strip().upper()
     ref_num = callback_data.get('RefNum')
 
-    session_key = torob_transaction_id or res_num
-    if not session_key:
+    payment_session = None
+    if callback_transaction_id:
+        payment_session = (
+            PaymentSession.objects.filter(
+                session_key=callback_transaction_id,
+                payment_method=Order.PaymentMethod.TOROBPAY,
+            ).first()
+            or PaymentSession.objects.filter(
+                snapppay_transaction_id=callback_transaction_id,
+                payment_method=Order.PaymentMethod.SNAPPPAY,
+            ).first()
+        )
+        if payment_session is None:
+            direct_payment = DirectPayment.objects.filter(
+                snapppay_transaction_id=callback_transaction_id,
+                payment_method=Order.PaymentMethod.SNAPPPAY,
+            ).first()
+            if direct_payment is not None:
+                return _handle_snapppay_direct_pay_callback(request, direct_payment, callback_data)
+    elif res_num:
+        payment_session = PaymentSession.objects.filter(
+            session_key=res_num,
+            payment_method=Order.PaymentMethod.SEP,
+        ).first()
+    else:
         logger.warning('Payment callback received without identifier.')
         return redirect('core:home')
 
-    payment_session = PaymentSession.objects.filter(session_key=session_key).first()
     if payment_session is None:
-        logger.warning('Payment session not found for key: %s', session_key)
+        logger.warning('Payment session not found for callback identifier.')
         return redirect('core:home')
 
     # بازیابی نشست کاربری در بازگشت از درگاه پرداخت جهت جلوگیری از خروج (logout) ناخواسته
@@ -458,8 +648,53 @@ def payment_callback_view(request):
     if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
         return redirect('orders:payment_result', order_number=payment_session.order.order_number)
 
+    if payment_session.payment_method == Order.PaymentMethod.SNAPPPAY:
+        if payment_session.status == PaymentSession.Status.FAILED:
+            return redirect('orders:payment_failure')
+
+        snapp_state = callback_data.get('state', '').strip().upper()
+        amount = callback_data.get('amount', '').strip()
+        try:
+            amount_matches = int(amount) == int(payment_session.final_price) * 10
+        except (TypeError, ValueError):
+            amount_matches = False
+
+        if (
+            snapp_state != 'OK'
+            or not callback_transaction_id
+            or callback_transaction_id != payment_session.snapppay_transaction_id
+            or not amount_matches
+            or not payment_session.snapppay_payment_token
+        ):
+            SnappPayService().mark_mock_failed(payment_session.snapppay_payment_token)
+            payment_session.status = PaymentSession.Status.FAILED
+            payment_session.save(update_fields=['status', 'updated_at'])
+            return redirect('orders:payment_failure')
+
+        try:
+            order = _verify_and_create_snapppay_order(payment_session)
+        except SnappPayTimeoutError as exc:
+            logger.warning('SnappPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
+            return redirect('orders:payment_failure')
+        except SnappPayError as exc:
+            logger.error('SnappPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
+            payment_session.status = PaymentSession.Status.FAILED
+            payment_session.save(update_fields=['status', 'updated_at'])
+            return redirect('orders:payment_failure')
+        except (DatabaseError, ValueError) as exc:
+            logger.exception('SnappPay order creation failed for session %s: %s', payment_session.session_key, exc)
+            return redirect('orders:payment_failure')
+
+        try:
+            Cart(request).clear()
+            request.session.pop('coupon_code', None)
+        except Exception:
+            pass
+
+        return redirect('orders:payment_result', order_number=order.order_number)
+
     if payment_session.payment_method == Order.PaymentMethod.TOROBPAY:
-        transaction_id = torob_transaction_id
+        transaction_id = callback_transaction_id
         state = callback_data.get('state', '').strip().upper()
         amount = callback_data.get('amount', '').strip()
         try:
@@ -682,6 +917,40 @@ def retry_torobpay_verification_view(request, order_number):
 
 @login_required
 @require_POST
+def retry_snapppay_verification_view(request, order_number):
+    """بررسی مجدد پرداخت اسنپ‌پی در صورت قطعی اتصال کاربر پس از پرداخت"""
+    order = Order.objects.filter(order_number=order_number, user=request.user).first()
+    if order:
+        return redirect('orders:detail', order_number=order.order_number)
+
+    payment_session = PaymentSession.objects.filter(
+        session_key=order_number,
+        user=request.user,
+        payment_method=Order.PaymentMethod.SNAPPPAY,
+        status=PaymentSession.Status.PENDING,
+    ).first()
+
+    if not payment_session or not payment_session.snapppay_payment_token:
+        messages.error(request, 'این پرداخت برای بررسی مجدد اسنپ‌پی قابل استفاده نیست.')
+        return redirect('cart:detail')
+
+    try:
+        order = _verify_and_create_snapppay_order(payment_session)
+    except SnappPayError as exc:
+        logger.warning('SnappPay retry failed for session %s: %s', payment_session.session_key, exc)
+        messages.error(request, 'اسنپ‌پی هنوز پرداخت را تأیید نکرده است. کمی بعد دوباره تلاش کنید.')
+        return redirect('cart:detail')
+    except (DatabaseError, ValueError) as exc:
+        logger.exception('Could not finalize retried SnappPay session %s: %s', payment_session.session_key, exc)
+        messages.error(request, 'پرداخت تأیید شده اما ثبت سفارش با خطا مواجه شد؛ با پشتیبانی تماس بگیرید.')
+        return redirect('cart:detail')
+
+    messages.success(request, 'پرداخت اسنپ‌پی تأیید شد و سفارش شما با موفقیت ثبت شد.')
+    return redirect('orders:detail', order_number=order.order_number)
+
+
+@login_required
+@require_POST
 def cancel_order_view(request, order_number):
     """لغو سفارش توسط کاربر (فقط در وضعیت در حال پردازش)"""
     order = get_object_or_404(Order, order_number=order_number, user=request.user)
@@ -715,6 +984,24 @@ def cancel_order_view(request, order_number):
                             'لغو سفارش در ترب‌پی تأیید نشد؛ سفارش در سایت هم لغو نشد. کمی بعد دوباره تلاش کنید.',
                         )
                         return redirect('orders:detail', order_number=order.order_number)
+
+            if (
+                order.payment_method == Order.PaymentMethod.SNAPPPAY
+                and order.snapppay_payment_token
+            ):
+                try:
+                    SnappPayService().cancel_transaction(order.snapppay_payment_token)
+                except SnappPayError as cancel_error:
+                    logger.error(
+                        'SnappPay cancellation failed for order %s: %s',
+                        order.order_number,
+                        cancel_error,
+                    )
+                    messages.error(
+                        request,
+                        'لغو سفارش در اسنپ‌پی تأیید نشد؛ سفارش در سایت هم لغو نشد. کمی بعد دوباره تلاش کنید.',
+                    )
+                    return redirect('orders:detail', order_number=order.order_number)
 
             # برگشت موجودی و استفاده از کد تخفیف
             if order.status == Order.Status.PROCESSING:
@@ -866,10 +1153,39 @@ def cancel_return_request_view(request, order_number):
 # پرداخت مستقیم / دلخواه (/pay)
 # ==============================================================================
 
+def _check_snapppay_eligibility_response(request):
+    """Parse amount query param and query SnappPay eligibility dynamically."""
+    amount_raw = request.GET.get('amount', '')
+    persian_arabic = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
+    cleaned = str(amount_raw).translate(persian_arabic).replace(',', '').replace('،', '').replace(' ', '').strip()
+    try:
+        amount = int(cleaned)
+    except (TypeError, ValueError):
+        return JsonResponse({'eligible': False, 'title_message': '', 'description': ''})
+
+    if amount < 1000 or amount > 500_000_000:
+        return JsonResponse({'eligible': False, 'title_message': '', 'description': ''})
+
+    return JsonResponse(SnappPayService().check_eligibility(amount))
+
+
+@require_GET
+def snapppay_eligible_view(request):
+    """بررسی پویای امکان پرداخت اسنپ‌پی برای نمایش در صفحه محصول (PDP)"""
+    return _check_snapppay_eligibility_response(request)
+
+
+@login_required
+@require_GET
+def direct_pay_snapppay_eligible_view(request):
+    """بررسی پویای امکان پرداخت اسنپ‌پی برای مبلغ واردشده در صفحه پرداخت مستقیم"""
+    return _check_snapppay_eligibility_response(request)
+
+
 @login_required
 def direct_pay_view(request):
     """
-    صفحه پرداخت آزاد/مستقیم با تعیین مبلغ، روش پرداخت (سپ یا ترب‌پی) و توضیحات.
+    صفحه پرداخت آزاد/مستقیم با تعیین مبلغ، روش پرداخت (سپ، اسنپ‌پی یا ترب‌پی) و توضیحات.
     ورود به این صفحه نیازمند ورود کاربر به حساب کاربری است.
     """
     if request.method == 'POST':
@@ -879,11 +1195,22 @@ def direct_pay_view(request):
             payment_method = form.cleaned_data['payment_method']
             description = form.cleaned_data['description']
 
+            if payment_method == Order.PaymentMethod.SNAPPPAY and not SnappPayService().is_eligible(amount):
+                messages.error(request, 'پرداخت اسنپ‌پی برای این مبلغ در دسترس نیست. لطفاً درگاه دیگری انتخاب کنید.')
+                return render(request, 'orders/pay.html', {'form': form})
+
+            snapppay_tx_id = (
+                _allocate_snapppay_tx_id(is_direct=True)
+                if payment_method == Order.PaymentMethod.SNAPPPAY
+                else None
+            )
+
             payment = DirectPayment.objects.create(
                 user=request.user,
                 amount=amount,
                 payment_method=payment_method,
                 description=description,
+                snapppay_transaction_id=snapppay_tx_id,
                 status=DirectPayment.Status.PENDING,
             )
             request.session['direct_pay_tracking'] = payment.tracking_number
@@ -892,6 +1219,28 @@ def direct_pay_view(request):
                 callback_url = request.build_absolute_uri(reverse('pay_callback'))
             except Exception:
                 callback_url = request.build_absolute_uri('/pay/callback/')
+
+            if payment_method == Order.PaymentMethod.SNAPPPAY:
+                snapppay_return_url = getattr(settings, 'SNAPPPAY_RETURN_URL', '').strip() or callback_url
+                try:
+                    result = SnappPayService().create_direct_payment(
+                        payment=payment,
+                        return_url=snapppay_return_url,
+                    )
+                except SnappPayError as exc:
+                    logger.error('SnappPay direct pay failed for %s: %s', payment.tracking_number, exc)
+                    payment.status = DirectPayment.Status.FAILED
+                    payment.save(update_fields=['status', 'updated_at'])
+                    messages.error(request, 'خطا در اتصال به اسنپ‌پی. لطفاً درگاه سپ را انتخاب یا دوباره تلاش کنید.')
+                    return render(request, 'orders/pay.html', {'form': form})
+
+                payment.snapppay_payment_token = result['payment_token']
+                payment.save(update_fields=['snapppay_payment_token', 'updated_at'])
+                return render(request, 'orders/redirect_to_gateway.html', {
+                    'gateway_url': result['payment_page_url'],
+                    'order': payment,
+                    'payment_provider': 'snapppay',
+                })
 
             if payment_method == Order.PaymentMethod.TOROBPAY:
                 try:
@@ -942,6 +1291,100 @@ def direct_pay_view(request):
         form = DirectPaymentForm()
 
     return render(request, 'orders/pay.html', {'form': form})
+
+
+def verify_and_settle_snapppay_direct_payment(payment):
+    """
+    استعلام، تأیید (Verify) و تسویه (Settle) پرداخت مستقیم اسنپ‌پی به صورت امن و اتمیک.
+    """
+    if payment.payment_method != Order.PaymentMethod.SNAPPPAY or not payment.snapppay_payment_token:
+        return False, 'توکن پرداخت اسنپ‌پی یافت نشد.'
+
+    if payment.status == DirectPayment.Status.COMPLETED:
+        return True, 'پرداخت قبلاً ثبت و تأیید شده است.'
+
+    lock_key = f'snapppay_direct_lock:{payment.tracking_number}'
+    lock_acquired = cache.add(lock_key, '1', timeout=45)
+    if not lock_acquired:
+        for _ in range(6):
+            time.sleep(0.5)
+            refreshed = DirectPayment.objects.filter(pk=payment.pk).first()
+            if refreshed and refreshed.status == DirectPayment.Status.COMPLETED:
+                return True, 'پرداخت با موفقیت تأیید شد.'
+        return False, 'تراکنش در حال بررسی است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.'
+
+    try:
+        service = SnappPayService()
+        tx_id = service.verify_and_settle_transaction(
+            payment_token=payment.snapppay_payment_token,
+            expected_transaction_id=payment.snapppay_transaction_id,
+            expected_amount_toman=payment.amount,
+        )
+
+        if (
+            DirectPayment.objects.filter(snapppay_transaction_id=tx_id).exclude(pk=payment.pk).exists()
+            or Order.objects.filter(snapppay_transaction_id=tx_id).exists()
+        ):
+            return False, 'این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.'
+
+        with transaction.atomic():
+            locked = DirectPayment.objects.select_for_update().get(pk=payment.pk)
+            if locked.status == DirectPayment.Status.COMPLETED:
+                return True, 'پرداخت قبلاً ثبت و تأیید شده است.'
+
+            locked.status = DirectPayment.Status.COMPLETED
+            locked.snapppay_transaction_id = tx_id
+            locked.ref_id = tx_id
+            locked.paid_at = timezone.now()
+            locked.save(update_fields=['status', 'snapppay_transaction_id', 'ref_id', 'paid_at', 'updated_at'])
+            transaction.on_commit(lambda p_id=locked.id: notify_admin_direct_payment(p_id))
+        return True, 'پرداخت اسنپ‌پی با موفقیت تأیید و تسویه شد.'
+    except SnappPayError as exc:
+        return False, str(exc)
+    finally:
+        cache.delete(lock_key)
+
+
+def _handle_snapppay_direct_pay_callback(request, payment, callback_data):
+    """پردازش مشترک بازگشت اسنپ‌پی برای پرداخت مستقیم"""
+    if not request.user.is_authenticated and payment.user:
+        auth_login(request, payment.user, backend='apps.accounts.backends.PhoneBackend')
+
+    request.session['direct_pay_tracking'] = payment.tracking_number
+
+    if payment.status == DirectPayment.Status.COMPLETED:
+        return redirect('pay_result', tracking_number=payment.tracking_number)
+
+    if payment.status in (DirectPayment.Status.FAILED, DirectPayment.Status.CANCELLED):
+        return redirect('pay_result', tracking_number=payment.tracking_number)
+
+    state = callback_data.get('state', '').strip().upper()
+    amount = callback_data.get('amount', '').strip()
+    tx_id = (callback_data.get('transactionId') or '').strip()
+    try:
+        amount_matches = int(amount) == int(payment.amount) * 10
+    except (TypeError, ValueError):
+        amount_matches = False
+
+    if (
+        state != 'OK'
+        or not tx_id
+        or tx_id != payment.snapppay_transaction_id
+        or not amount_matches
+        or not payment.snapppay_payment_token
+    ):
+        SnappPayService().mark_mock_failed(payment.snapppay_payment_token)
+        payment.status = DirectPayment.Status.FAILED
+        payment.save(update_fields=['status', 'updated_at'])
+        return redirect('pay_result', tracking_number=payment.tracking_number)
+
+    success, message = verify_and_settle_snapppay_direct_payment(payment)
+    if not success:
+        logger.error('SnappPay direct payment verification failed for %s: %s', payment.tracking_number, message)
+        payment.status = DirectPayment.Status.PENDING
+        payment.save(update_fields=['status', 'updated_at'])
+
+    return redirect('pay_result', tracking_number=payment.tracking_number)
 
 
 def verify_and_settle_direct_payment(payment):
@@ -1026,12 +1469,20 @@ def verify_and_settle_direct_payment(payment):
 @csrf_exempt
 @require_http_methods(['GET', 'POST'])
 def direct_pay_callback_view(request):
-    """دریافت نتیجه پرداخت مستقیم از درگاه سپ یا ترب‌پی به صورت اتمیک و امن"""
+    """دریافت نتیجه پرداخت مستقیم از درگاه سپ، ترب‌پی یا اسنپ‌پی به صورت اتمیک و امن"""
     callback_data = request.POST if request.method == 'POST' else request.GET
     res_num = (callback_data.get('ResNum') or '').strip()
-    torob_transaction_id = (callback_data.get('transactionId') or '').strip()
+    callback_transaction_id = (callback_data.get('transactionId') or '').strip()
 
-    tracking_number = torob_transaction_id or res_num
+    if callback_transaction_id:
+        snapp_payment = DirectPayment.objects.filter(
+            snapppay_transaction_id=callback_transaction_id,
+            payment_method=Order.PaymentMethod.SNAPPPAY,
+        ).first()
+        if snapp_payment is not None:
+            return _handle_snapppay_direct_pay_callback(request, snapp_payment, callback_data)
+
+    tracking_number = callback_transaction_id or res_num
     if not tracking_number:
         logger.warning('Direct payment callback without tracking identifier.')
         return redirect('core:home')
@@ -1153,6 +1604,16 @@ def direct_pay_result_view(request, tracking_number):
         if success:
             payment.refresh_from_db()
 
+    # اگر پرداخت اسنپ‌پی در وضعیت در انتظار است، یک بار به صورت خودکار استعلام می‌گیریم
+    if (
+        payment.payment_method == Order.PaymentMethod.SNAPPPAY
+        and payment.status == DirectPayment.Status.PENDING
+        and payment.snapppay_payment_token
+    ):
+        success, _ = verify_and_settle_snapppay_direct_payment(payment)
+        if success:
+            payment.refresh_from_db()
+
     return render(request, 'orders/pay_result.html', {
         'payment': payment,
         'success': payment.status == DirectPayment.Status.COMPLETED,
@@ -1177,6 +1638,37 @@ def retry_direct_pay_torobpay_view(request, tracking_number):
         messages.success(request, 'پرداخت شما در ترب‌پی با موفقیت استعلام و تأیید شد.')
     else:
         messages.warning(request, f'استعلام پرداخت ترب‌پی با خطا مواجه شد: {message}')
+
+    return redirect('pay_result', tracking_number=payment.tracking_number)
+
+
+@require_POST
+def retry_direct_pay_snapppay_view(request, tracking_number):
+    """استعلام و بررسی مجدد پرداخت اسنپ‌پی در صورت بروز خطای تایم‌اوت یا کندی شبکه"""
+    payment = get_object_or_404(DirectPayment, tracking_number=tracking_number)
+    is_owner = request.user.is_authenticated and payment.user == request.user
+    is_staff = request.user.is_authenticated and request.user.is_staff
+    has_session_token = request.session.get('direct_pay_tracking') == payment.tracking_number
+    if not (is_owner or is_staff or has_session_token):
+        return redirect('core:home')
+
+    if payment.payment_method != Order.PaymentMethod.SNAPPPAY or not payment.snapppay_payment_token:
+        messages.error(request, 'این پرداخت مربوط به درگاه اسنپ‌پی نیست.')
+        return redirect('pay_result', tracking_number=payment.tracking_number)
+
+    if payment.status == DirectPayment.Status.COMPLETED:
+        messages.info(request, 'این پرداخت قبلاً با موفقیت تأیید شده است.')
+        return redirect('pay_result', tracking_number=payment.tracking_number)
+
+    if payment.status != DirectPayment.Status.PENDING:
+        messages.error(request, 'این تراکنش ناموفق یا لغو شده است و امکان استعلام مجدد برای آن وجود ندارد.')
+        return redirect('pay_result', tracking_number=payment.tracking_number)
+
+    success, message = verify_and_settle_snapppay_direct_payment(payment)
+    if success:
+        messages.success(request, 'پرداخت شما در اسنپ‌پی با موفقیت استعلام و تأیید شد.')
+    else:
+        messages.warning(request, f'استعلام پرداخت اسنپ‌پی با خطا مواجه شد: {message}')
 
     return redirect('pay_result', tracking_number=payment.tracking_number)
 

@@ -964,3 +964,846 @@ class DirectPaymentTests(TestCase):
         self.assertContains(detail_response, 'توضیحات تست در ادمین')
         self.assertContains(detail_response, 'ADMIN-REF-123')
 
+
+class SnappPayServiceTests(TestCase):
+    def test_format_snapppay_mobile_normalizes_valid_iranian_numbers(self):
+        from apps.orders.snapppay import SnappPayError, format_snapppay_mobile
+
+        self.assertEqual(format_snapppay_mobile('09123456789'), '+989123456789')
+        self.assertEqual(format_snapppay_mobile('۰۹۱۲۳۴۵۶۷۸۹'), '+989123456789')
+        self.assertEqual(format_snapppay_mobile('989123456789'), '+989123456789')
+        self.assertEqual(format_snapppay_mobile('+989123456789'), '+989123456789')
+        with self.assertRaises(SnappPayError):
+            format_snapppay_mobile('12345')
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+    )
+    @patch('apps.orders.snapppay.requests.post')
+    def test_oauth_token_uses_basic_auth_form_encoded_and_does_not_cache(self, mock_post):
+        from django.core.cache import cache
+        from apps.orders.snapppay import SnappPayService
+
+        cache.clear()
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.side_effect = [
+            {'access_token': 'jwt-1', 'expires_in': 3600},
+            {'access_token': 'jwt-2', 'expires_in': 3600},
+        ]
+
+        service = SnappPayService()
+        self.assertEqual(service._access_token(), 'jwt-1')
+        self.assertEqual(service._access_token(), 'jwt-2')
+        self.assertEqual(mock_post.call_count, 2)
+
+        call_kwargs = mock_post.call_args.kwargs
+        self.assertEqual(call_kwargs['auth'], ('cid', 'csec'))
+        self.assertEqual(
+            call_kwargs['data'],
+            {
+                'grant_type': 'password',
+                'scope': 'online-merchant',
+                'username': 'usr',
+                'password': 'pwd',
+            },
+        )
+        self.assertNotIn('json', call_kwargs)
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+        SNAPPPAY_PAYMENT_METHOD_TYPES='',
+    )
+    @patch('apps.orders.snapppay.requests.request')
+    @patch('apps.orders.snapppay.requests.post')
+    def test_check_eligibility_returns_dynamic_title_and_description(self, mock_post, mock_request):
+        from apps.orders.snapppay import SnappPayService
+
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.return_value = {'access_token': 'jwt-abc'}
+        mock_request.return_value.ok = True
+        mock_request.return_value.status_code = 200
+        mock_request.return_value.json.return_value = {
+            'successful': True,
+            'response': {
+                'eligible': True,
+                'title_message': 'پرداخت ۴ قسطه و اعتباری اسنپ‌پی',
+                'description': 'قسط اول ۲۵۰,۰۰۰ تومان',
+            },
+        }
+
+        res = SnappPayService().check_eligibility(100000)
+        self.assertTrue(res['eligible'])
+        self.assertEqual(res['title_message'], 'پرداخت ۴ قسطه و اعتباری اسنپ‌پی')
+        self.assertEqual(res['description'], 'قسط اول ۲۵۰,۰۰۰ تومان')
+        self.assertEqual(mock_request.call_args.kwargs['params'], {'amount': 1000000})
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+    )
+    def test_verify_and_settle_state_machine_sections_11_12(self):
+        from apps.orders.snapppay import SnappPayError, SnappPayService, SnappPayTimeoutError
+
+        service = SnappPayService()
+
+        # Case 1: verify times out -> status says VERIFY -> settle succeeds
+        with patch.object(service, 'get_status', side_effect=[
+            {'status': 'PENDING', 'amount': 2000000, 'transactionId': 'SP12345678'},
+            {'status': 'VERIFY', 'amount': 2000000, 'transactionId': 'SP12345678'},
+        ]) as mock_status, patch.object(
+            service, 'verify', side_effect=SnappPayTimeoutError('timeout')
+        ) as mock_verify, patch.object(
+            service, 'settle', return_value={'transactionId': 'SP12345678'}
+        ) as mock_settle:
+            tx = service.verify_and_settle_transaction(
+                payment_token='tok-1',
+                expected_transaction_id='SP12345678',
+                expected_amount_toman=200000,
+            )
+            self.assertEqual(tx, 'SP12345678')
+            self.assertEqual(mock_verify.call_count, 1)
+            self.assertEqual(mock_settle.call_count, 1)
+            self.assertEqual(mock_status.call_count, 2)
+
+        # Case 2: verify times out -> status PENDING -> retry verify -> settle fails -> status SETTLE
+        with patch.object(service, 'get_status', side_effect=[
+            {'status': 'PENDING', 'amount': 2000000, 'transactionId': 'SP12345678'},
+            {'status': 'PENDING', 'amount': 2000000, 'transactionId': 'SP12345678'},
+            {'status': 'SETTLE', 'amount': 2000000, 'transactionId': 'SP12345678'},
+        ]), patch.object(
+            service, 'verify', side_effect=[SnappPayTimeoutError('timeout'), {'transactionId': 'SP12345678'}]
+        ) as mock_verify, patch.object(
+            service, 'settle', side_effect=SnappPayError('settle failed')
+        ):
+            tx = service.verify_and_settle_transaction(
+                payment_token='tok-1',
+                expected_transaction_id='SP12345678',
+                expected_amount_toman=200000,
+            )
+            self.assertEqual(tx, 'SP12345678')
+            self.assertEqual(mock_verify.call_count, 2)
+
+        # Case 3: amount mismatch in status raises SnappPayError
+        with patch.object(service, 'get_status', return_value={
+            'status': 'SETTLE', 'amount': 1000, 'transactionId': 'SP12345678'
+        }):
+            with self.assertRaises(SnappPayError):
+                service.verify_and_settle_transaction(
+                    payment_token='tok-1',
+                    expected_transaction_id='SP12345678',
+                    expected_amount_toman=200000,
+                )
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+        SNAPPPAY_FORCED_PAYMENT_METHOD_TYPES='',
+    )
+    @patch('apps.orders.snapppay.requests.request')
+    @patch('apps.orders.snapppay.requests.post')
+    def test_create_payment_payload_matches_spec_and_rejects_http_redirect(self, mock_post, mock_request):
+        from types import SimpleNamespace
+        from apps.orders.snapppay import SnappPayError, SnappPayService
+
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.return_value = {'access_token': 'jwt-abc'}
+        mock_request.return_value.ok = True
+        mock_request.return_value.status_code = 200
+        mock_request.return_value.json.return_value = {
+            'successful': True,
+            'response': {
+                'paymentToken': 'snapp-tok-999',
+                'paymentPageUrl': 'https://checkout.snapppay.example/p/999',
+            },
+        }
+
+        perfume = Perfume.objects.create(name='عطر', slug='atr-spec', brand='B', description='D')
+        variant = PerfumeVariant.objects.create(
+            perfume=perfume, size=50, price=100000, discount_percent=10, stock=5, sku='sku-spec'
+        )
+        # 2 * 100,000 = 200,000 original; item discount = 20,000; coupon = 15,000; shipping = 50,000
+        # final = 200,000 - 20,000 - 15,000 + 50,000 = 215,000 toman
+        ps = SimpleNamespace(
+            pk=42,
+            user=SimpleNamespace(phone_number='09123456789'),
+            phone_number='09123456789',
+            total_price=200000,
+            discount_amount=20000,
+            coupon_discount=15000,
+            shipping_cost=50000,
+            final_price=215000,
+            snapppay_transaction_id='SP98765432',
+        )
+        items = [{'variant': variant, 'quantity': 2}]
+
+        service = SnappPayService()
+        res = service.create_payment(
+            payment_session=ps,
+            items=items,
+            return_url='https://rayhaperfume.ir/orders/payment/callback/',
+        )
+        self.assertEqual(res['payment_token'], 'snapp-tok-999')
+
+        payload = mock_request.call_args.kwargs['json']
+        self.assertEqual(payload['amount'], 2150000)
+        self.assertEqual(payload['discountAmount'], 350000)
+        self.assertEqual(payload['externalSourceAmount'], 0)
+        self.assertEqual(payload['mobile'], '+989123456789')
+        self.assertEqual(payload['transactionId'], 'SP98765432')
+        self.assertNotIn('forcedPaymentMethodTypes', payload)
+        cart = payload['cartList'][0]
+        self.assertEqual(cart['cartId'], 42)
+        self.assertEqual(cart['shippingAmount'], 500000)
+        self.assertEqual(cart['totalAmount'], 2500000)
+        self.assertEqual(cart['totalAmount'] - payload['discountAmount'], payload['amount'])
+        self.assertEqual(cart['cartItems'][0]['id'], variant.pk)
+        self.assertEqual(cart['cartItems'][0]['commissionType'], 100)
+        self.assertEqual(cart['cartItems'][0]['amount'], 1000000)
+        self.assertEqual(cart['cartItems'][0]['count'], 2)
+
+        # Reject non-HTTPS paymentPageUrl (open redirect / insecure scheme protection)
+        mock_request.return_value.json.return_value = {
+            'successful': True,
+            'response': {'paymentToken': 'tok', 'paymentPageUrl': 'http://insecure.example/pay'},
+        }
+        with self.assertRaises(SnappPayError):
+            service.create_payment(
+                payment_session=ps,
+                items=items,
+                return_url='https://rayhaperfume.ir/orders/payment/callback/',
+            )
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+    )
+    @patch('apps.orders.snapppay.requests.request')
+    @patch('apps.orders.snapppay.requests.post')
+    def test_update_payload_includes_mobile_and_parses_error_codes(self, mock_post, mock_request):
+        from apps.orders.snapppay import SnappPayError, SnappPayService
+
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.return_value = {'access_token': 'jwt-abc'}
+        mock_request.return_value.ok = True
+        mock_request.return_value.status_code = 200
+        mock_request.return_value.json.return_value = {
+            'successful': True,
+            'response': {'transactionId': 'SP98765432'},
+        }
+
+        service = SnappPayService()
+        res = service.update(
+            payment_token='snapp-tok-999',
+            amount_toman=250000,
+            discount_amount_toman=10000,
+            cart_id=42,
+            items=[{'id': 5, 'name': 'عطر (50ml)', 'quantity': 2, 'price': 100000}],
+            shipping_cost_toman=60000,
+            mobile='09123456789',
+        )
+        self.assertEqual(res['transactionId'], 'SP98765432')
+        payload = mock_request.call_args.kwargs['json']
+        self.assertEqual(payload['mobile'], '+989123456789')
+        self.assertEqual(payload['amount'], 2500000)
+        self.assertEqual(payload['discountAmount'], 100000)
+        self.assertEqual(payload['paymentToken'], 'snapp-tok-999')
+
+        with self.assertRaises(SnappPayError):
+            service.update(
+                payment_token='snapp-tok-999',
+                amount_toman=250000,
+                discount_amount_toman=10000,
+                cart_id=42,
+                items=[{'id': 5, 'name': 'عطر (50ml)', 'quantity': 2, 'price': 100000}],
+                shipping_cost_toman=60000,
+                mobile='',
+            )
+
+        # Error code metadata (e.g. 1078 SnappPay voucher) is preserved on SnappPayError
+        mock_request.return_value.ok = False
+        mock_request.return_value.status_code = 400
+        mock_request.return_value.json.return_value = {
+            'successful': False,
+            'errorData': {'errorCode': 1078, 'message': 'voucher used'},
+        }
+        with self.assertRaises(SnappPayError) as ctx:
+            service.update(
+                payment_token='snapp-tok-999',
+                amount_toman=250000,
+                discount_amount_toman=10000,
+                cart_id=42,
+                items=[{'id': 5, 'name': 'عطر (50ml)', 'quantity': 2, 'price': 100000}],
+                shipping_cost_toman=60000,
+                mobile='09123456789',
+            )
+        self.assertEqual(ctx.exception.error_code, 1078)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+    )
+    @patch('apps.orders.snapppay.time.sleep')
+    def test_cancel_transaction_recovers_from_1011_verify_and_1053_ongoing(self, mock_sleep):
+        from apps.orders.snapppay import SnappPayError, SnappPayService
+
+        service = SnappPayService()
+
+        # Case 1: 1011 when transaction is still VERIFY -> settle then cancel
+        with patch.object(
+            service,
+            'cancel',
+            side_effect=[SnappPayError('invalid status', status_code=400, error_code=1011), {'transactionId': 'SP1'}],
+        ) as mock_cancel, patch.object(
+            service, 'get_status', return_value={'status': 'VERIFY', 'amount': 100000, 'transactionId': 'SP1'}
+        ), patch.object(
+            service, 'settle', return_value={'transactionId': 'SP1'}
+        ) as mock_settle:
+            service.cancel_transaction('tok-verify')
+            mock_settle.assert_called_once_with('tok-verify')
+            self.assertEqual(mock_cancel.call_count, 2)
+
+        # Case 2: 429 / 1053 lock -> sleeps briefly, checks status (SETTLE), retries cancel
+        with patch.object(
+            service,
+            'cancel',
+            side_effect=[SnappPayError('ongoing', status_code=429, error_code=1053), {'transactionId': 'SP2'}],
+        ) as mock_cancel, patch.object(
+            service, 'get_status', return_value={'status': 'SETTLE', 'amount': 100000, 'transactionId': 'SP2'}
+        ):
+            service.cancel_transaction('tok-lock')
+            mock_sleep.assert_called_once_with(service.ONGOING_RETRY_DELAY)
+            self.assertEqual(mock_cancel.call_count, 2)
+
+
+@override_settings(
+    SECURE_SSL_REDIRECT=False,
+    TOROBPAY_CLIENT_ID='',
+    TOROBPAY_CLIENT_SECRET='',
+    TOROBPAY_USERNAME='',
+    TOROBPAY_PASSWORD='',
+)
+class SnappPayOrderAndAdminTests(TestCase):
+    def setUp(self):
+        self.user = CustomUser.objects.create_user(
+            phone_number='09123456789',
+            full_name='کاربر تست',
+            email='snappuser@example.com',
+        )
+        self.other_user = CustomUser.objects.create_user(
+            phone_number='09987654321',
+            full_name='کاربر دیگر',
+        )
+        self.admin_user = CustomUser.objects.create_superuser(
+            phone_number='09000000000',
+            full_name='مدیر',
+            password='admin_password_123',
+        )
+        self.address = UserAddress.objects.create(
+            user=self.user,
+            title='خانه',
+            full_name='کاربر تست',
+            phone_number='09123456789',
+            province='تهران',
+            city='تهران',
+            address='خیابان اول',
+            postal_code='1234567890',
+        )
+        self.perfume = Perfume.objects.create(
+            name='عطر تست اسنپ',
+            slug='test-snapp-perfume',
+            brand='Test Brand',
+            description='Test',
+        )
+        self.variant1 = PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=100000,
+            stock=10,
+            sku='snapp-sku-50',
+        )
+        self.variant2 = PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=100,
+            price=200000,
+            stock=10,
+            sku='snapp-sku-100',
+        )
+        self.client.force_login(self.user)
+        session = self.client.session
+        session['cart'] = {
+            str(self.variant1.id): {'quantity': 2, 'price': 100000},
+        }
+        session.save()
+
+    @patch('apps.orders.views.TorobPayService.is_eligible', return_value=False)
+    @patch('apps.orders.views.SnappPayService.check_eligibility')
+    def test_checkout_renders_and_hides_snapppay_based_on_eligible(self, mock_eligible, _mock_torob):
+        mock_eligible.return_value = {
+            'eligible': True,
+            'title_message': 'پرداخت قسطی اسنپ‌پی داینامیک',
+            'description': '۴ قسط ماهانه بدون کارمزد',
+        }
+        response = self.client.get(reverse('orders:checkout'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'پرداخت قسطی اسنپ‌پی داینامیک')
+        self.assertContains(response, '۴ قسط ماهانه بدون کارمزد')
+        self.assertContains(response, 'value="snapppay"')
+
+        mock_eligible.return_value = {'eligible': False, 'title_message': '', 'description': ''}
+        response_hidden = self.client.get(reverse('orders:checkout'))
+        self.assertNotContains(response_hidden, 'value="snapppay"')
+
+    @patch('apps.orders.views.SnappPayService.is_eligible', return_value=False)
+    def test_create_order_rejects_snapppay_when_ineligible(self, _mock_eligible):
+        response = self.client.post(reverse('orders:create'), {
+            'address_id': self.address.id,
+            'payment_method': 'snapppay',
+        })
+        self.assertRedirects(response, reverse('orders:checkout'))
+        self.assertEqual(PaymentSession.objects.count(), 0)
+        self.assertEqual(Order.objects.count(), 0)
+
+    @patch('apps.orders.views.SnappPayService.is_eligible', return_value=True)
+    @patch('apps.orders.views.SnappPayService.create_payment')
+    def test_create_order_snapppay_and_callback_creates_order(self, mock_create, _mock_eligible):
+        mock_create.return_value = {
+            'payment_token': 'snapp-pay-tok-123',
+            'payment_page_url': 'https://checkout.snapppay.example/pay/123',
+        }
+        response = self.client.post(reverse('orders:create'), {
+            'address_id': self.address.id,
+            'payment_method': 'snapppay',
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'orders/redirect_to_gateway.html')
+        self.assertContains(response, 'https://checkout.snapppay.example/pay/123')
+
+        ps = PaymentSession.objects.get()
+        self.assertEqual(ps.payment_method, Order.PaymentMethod.SNAPPPAY)
+        self.assertEqual(ps.snapppay_payment_token, 'snapp-pay-tok-123')
+        self.assertTrue(ps.snapppay_transaction_id.startswith('SP'))
+        self.assertEqual(len(ps.snapppay_transaction_id), 10)
+        self.assertEqual(Order.objects.count(), 0)
+
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=ps.snapppay_transaction_id):
+            cb_res = self.client.post(reverse('orders:payment_callback'), {
+                'transactionId': ps.snapppay_transaction_id,
+                'state': 'OK',
+                'amount': str(ps.final_price * 10),
+            })
+
+        self.assertEqual(Order.objects.count(), 1)
+        order = Order.objects.get()
+        self.assertRedirects(cb_res, reverse('orders:payment_result', kwargs={'order_number': order.order_number}))
+        self.assertEqual(order.payment_method, Order.PaymentMethod.SNAPPPAY)
+        self.assertEqual(order.snapppay_transaction_id, ps.snapppay_transaction_id)
+        self.assertEqual(order.snapppay_cart_id, ps.pk)
+        self.assertEqual(order.status, Order.Status.PROCESSING)
+        self.variant1.refresh_from_db()
+        self.assertEqual(self.variant1.stock, 8)
+
+    def test_snapppay_callback_amount_mismatch_fails_and_timeout_retries(self):
+        from apps.orders.snapppay import SnappPayTimeoutError
+
+        ps = PaymentSession.objects.create(
+            user=self.user,
+            session_key='RP-SNAPPTEST1',
+            payment_method=Order.PaymentMethod.SNAPPPAY,
+            address_data={'full_name': 'کاربر تست', 'phone_number': '09123456789', 'province': 'تهران', 'city': 'تهران', 'address': 'آدرس', 'postal_code': '1234567890'},
+            items_data=[{'variant_id': self.variant1.id, 'perfume_name': 'عطر', 'size': 50, 'quantity': 1, 'price': 100000, 'discount_percent': 0}],
+            total_price=100000,
+            final_price=100000,
+            snapppay_payment_token='tok-timeout',
+            snapppay_transaction_id='SPAAAA1111',
+            status=PaymentSession.Status.PENDING,
+        )
+
+        # Amount tamper rejected
+        bad_res = self.client.post(reverse('orders:payment_callback'), {
+            'transactionId': 'SPAAAA1111',
+            'state': 'OK',
+            'amount': '100',
+        })
+        self.assertRedirects(bad_res, reverse('orders:payment_failure'))
+        ps.refresh_from_db()
+        self.assertEqual(ps.status, PaymentSession.Status.FAILED)
+
+        # Reset to pending, simulate timeout then retry
+        ps.status = PaymentSession.Status.PENDING
+        ps.save(update_fields=['status'])
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', side_effect=SnappPayTimeoutError('timed out')):
+            t_res = self.client.post(reverse('orders:payment_callback'), {
+                'transactionId': 'SPAAAA1111',
+                'state': 'OK',
+                'amount': '1000000',
+            })
+        self.assertRedirects(t_res, reverse('orders:payment_failure'))
+        ps.refresh_from_db()
+        self.assertEqual(ps.status, PaymentSession.Status.PENDING)
+
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPAAAA1111'):
+            retry_res = self.client.post(reverse('orders:snapppay_retry', kwargs={'order_number': ps.session_key}))
+        self.assertRedirects(retry_res, reverse('orders:detail', kwargs={'order_number': ps.session_key}))
+        self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
+
+    @patch('apps.orders.views.SnappPayService.check_eligibility')
+    def test_direct_pay_snapppay_eligibility_and_submission(self, mock_eligible):
+        mock_eligible.return_value = {
+            'eligible': True,
+            'title_message': 'اسنپ‌پی اقساطی',
+            'description': 'پرداخت ۴ قسطه',
+        }
+        elig_res = self.client.get(reverse('pay_snapppay_eligible'), {'amount': '۵۰۰,۰۰۰'})
+        self.assertEqual(elig_res.status_code, 200)
+        self.assertTrue(elig_res.json()['eligible'])
+
+        with patch('apps.orders.views.SnappPayService.create_direct_payment', return_value={
+            'payment_token': 'direct-snapp-tok',
+            'payment_page_url': 'https://checkout.snapppay.example/direct',
+        }):
+            post_res = self.client.post(reverse('pay'), {
+                'amount': '500000',
+                'payment_method': 'snapppay',
+                'description': 'تست مستقیم',
+            })
+        self.assertEqual(post_res.status_code, 200)
+        dp = DirectPayment.objects.get()
+        self.assertEqual(dp.payment_method, Order.PaymentMethod.SNAPPPAY)
+        self.assertEqual(dp.snapppay_payment_token, 'direct-snapp-tok')
+
+        # Unauthorized user cannot retry
+        self.client.force_login(self.other_user)
+        unauth_res = self.client.post(reverse('pay_retry_snapppay', kwargs={'tracking_number': dp.tracking_number}))
+        self.assertEqual(unauth_res.status_code, 302)
+        self.assertEqual(unauth_res.url, '/')
+
+        # Owner callback completes DirectPayment
+        self.client.force_login(self.user)
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=dp.snapppay_transaction_id):
+            cb_res = self.client.post(reverse('pay_callback'), {
+                'transactionId': dp.snapppay_transaction_id,
+                'state': 'OK',
+                'amount': '5000000',
+            })
+        self.assertRedirects(cb_res, reverse('pay_result', kwargs={'tracking_number': dp.tracking_number}))
+        dp.refresh_from_db()
+        self.assertEqual(dp.status, DirectPayment.Status.COMPLETED)
+
+    def test_admin_snapppay_cancel_and_update_require_confirmation(self):
+        order = Order.objects.create(
+            user=self.user,
+            order_number='RP-ADMINSP1',
+            full_name='کاربر تست',
+            phone_number='09123456789',
+            province='تهران',
+            city='تهران',
+            address='آدرس',
+            postal_code='1234567890',
+            total_price=400000,
+            discount_amount=0,
+            coupon_discount=0,
+            shipping_cost=100000,
+            final_price=500000,
+            status=Order.Status.PROCESSING,
+            payment_method=Order.PaymentMethod.SNAPPPAY,
+            snapppay_payment_token='admin-tok-1',
+            snapppay_transaction_id='SPADMIN001',
+            snapppay_cart_id=77,
+        )
+        item1 = OrderItem.objects.create(
+            order=order,
+            variant=self.variant1,
+            perfume_name='عطر تست ۵۰',
+            size=50,
+            quantity=2,
+            price=100000,
+        )
+        item2 = OrderItem.objects.create(
+            order=order,
+            variant=self.variant2,
+            perfume_name='عطر تست ۱۰۰',
+            size=100,
+            quantity=1,
+            price=200000,
+        )
+        self.variant1.stock = 8
+        self.variant1.save()
+        self.variant2.stock = 9
+        self.variant2.save()
+
+        self.client.force_login(self.admin_user)
+        update_url = reverse('admin:orders_order_snapppay_update', args=[order.pk])
+        cancel_url = reverse('admin:orders_order_snapppay_cancel', args=[order.pk])
+
+        # Update without confirmation must NOT call SnappPay update
+        with patch('apps.orders.admin.SnappPayService.update') as mock_update:
+            res_no_confirm = self.client.post(update_url, {
+                f'qty_{item1.pk}': '1',
+                f'qty_{item2.pk}': '0',
+                'shipping_cost': '100000',
+                'coupon_discount': '0',
+            })
+            self.assertEqual(res_no_confirm.status_code, 200)
+            mock_update.assert_not_called()
+
+        # Update with confirmation deletes item2 (qty=0), reduces item1, updates totals & stock
+        with patch('apps.orders.admin.SnappPayService.update', return_value={'transactionId': 'SPADMIN001'}) as mock_update:
+            res_ok = self.client.post(update_url, {
+                f'qty_{item1.pk}': '1',
+                f'qty_{item2.pk}': '0',
+                'shipping_cost': '100000',
+                'coupon_discount': '0',
+                'confirm_irreversible': 'on',
+            })
+            self.assertRedirects(res_ok, reverse('admin:orders_order_change', args=[order.pk]))
+            mock_update.assert_called_once()
+            sent_items = mock_update.call_args.kwargs['items']
+            self.assertEqual(len(sent_items), 1)
+            self.assertEqual(sent_items[0]['id'], self.variant1.pk)
+            self.assertEqual(mock_update.call_args.kwargs['amount_toman'], 200000)
+            self.assertEqual(mock_update.call_args.kwargs['mobile'], self.user.phone_number)
+
+        order.refresh_from_db()
+        self.assertEqual(order.final_price, 200000)
+        self.assertEqual(order.items.count(), 1)
+        self.variant1.refresh_from_db()
+        self.variant2.refresh_from_db()
+        self.assertEqual(self.variant1.stock, 9)
+        self.assertEqual(self.variant2.stock, 10)
+
+        # Cancel requires confirmation and cancels in SnappPay + restores remaining stock
+        with patch('apps.orders.admin.SnappPayService.cancel_transaction') as mock_cancel:
+            res_cancel_no = self.client.post(cancel_url, {})
+            self.assertRedirects(res_cancel_no, cancel_url)
+            mock_cancel.assert_not_called()
+
+            res_cancel_yes = self.client.post(cancel_url, {'confirm_irreversible': 'on'})
+            self.assertRedirects(res_cancel_yes, reverse('admin:orders_order_change', args=[order.pk]))
+            mock_cancel.assert_called_once_with('admin-tok-1')
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.variant1.refresh_from_db()
+        self.assertEqual(self.variant1.stock, 10)
+
+    def test_snapppay_cancel_order_by_user_and_block_on_gateway_failure(self):
+        from apps.orders.snapppay import SnappPayError
+
+        order = Order.objects.create(
+            user=self.user,
+            order_number='RP-USERCN1',
+            full_name='کاربر تست',
+            phone_number='09123456789',
+            province='تهران',
+            city='تهران',
+            address='آدرس',
+            postal_code='1234567890',
+            total_price=100000,
+            final_price=100000,
+            status=Order.Status.PROCESSING,
+            payment_method=Order.PaymentMethod.SNAPPPAY,
+            snapppay_payment_token='user-cancel-tok',
+            snapppay_transaction_id='SPUSERCN01',
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant1,
+            perfume_name='عطر',
+            size=50,
+            quantity=2,
+            price=100000,
+        )
+        self.variant1.stock = 8
+        self.variant1.save()
+
+        cancel_url = reverse('orders:cancel', kwargs={'order_number': order.order_number})
+        with patch('apps.orders.views.SnappPayService.cancel_transaction', side_effect=SnappPayError('denied')):
+            fail_res = self.client.post(cancel_url)
+        self.assertRedirects(fail_res, reverse('orders:detail', kwargs={'order_number': order.order_number}))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PROCESSING)
+        self.variant1.refresh_from_db()
+        self.assertEqual(self.variant1.stock, 8)
+
+        with patch('apps.orders.views.SnappPayService.cancel_transaction') as mock_cancel:
+            ok_res = self.client.post(cancel_url)
+        self.assertRedirects(ok_res, reverse('orders:detail', kwargs={'order_number': order.order_number}))
+        mock_cancel.assert_called_once_with('user-cancel-tok')
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.variant1.refresh_from_db()
+        self.assertEqual(self.variant1.stock, 10)
+
+    @override_settings(DEBUG=True, SNAPPPAY_MOCK_MODE=True, SNAPPPAY_BASE_URL='')
+    def test_snapppay_mock_mode_end_to_end_and_security_guards(self):
+        from django.core.cache import cache
+        from apps.orders.snapppay import SnappPayService
+
+        cache.clear()
+        self.assertTrue(SnappPayService().mock_enabled)
+
+        # Eligibility simulates SnappPay test range (4,000 .. 10,000,000 toman)
+        self.assertFalse(SnappPayService().is_eligible(3999))
+        self.assertTrue(SnappPayService().is_eligible(348000))
+        self.assertFalse(SnappPayService().is_eligible(10000001))
+
+        checkout_res = self.client.get(reverse('orders:checkout'))
+        self.assertEqual(checkout_res.status_code, 200)
+        self.assertContains(checkout_res, 'value="snapppay"')
+
+        create_res = self.client.post(reverse('orders:create'), {
+            'address_id': self.address.id,
+            'payment_method': 'snapppay',
+        })
+        self.assertEqual(create_res.status_code, 200)
+        ps = PaymentSession.objects.get()
+        self.assertTrue(ps.snapppay_payment_token.startswith('MOCK-SP-'))
+
+        # Mock gateway page renders and rejects external returnURL open redirects
+        gw_url = reverse('orders:snapppay_mock_gateway')
+        bad_gw = self.client.get(gw_url, {
+            'paymentToken': ps.snapppay_payment_token,
+            'returnURL': 'https://evil.example/steal',
+        })
+        self.assertEqual(bad_gw.status_code, 404)
+
+        ok_gw = self.client.get(gw_url, {
+            'paymentToken': ps.snapppay_payment_token,
+            'returnURL': 'http://testserver/orders/payment/callback/',
+        })
+        self.assertEqual(ok_gw.status_code, 200)
+        self.assertTemplateUsed(ok_gw, 'orders/snapppay_mock_gateway.html')
+
+        cb_res = self.client.post(reverse('orders:payment_callback'), {
+            'transactionId': ps.snapppay_transaction_id,
+            'state': 'OK',
+            'amount': str(ps.final_price * 10),
+        })
+        order = Order.objects.get(order_number=ps.session_key)
+        self.assertRedirects(cb_res, reverse('orders:payment_result', kwargs={'order_number': order.order_number}))
+        self.assertEqual(order.status, Order.Status.PROCESSING)
+
+        # User cancellation succeeds against mock transaction state
+        cancel_res = self.client.post(reverse('orders:cancel', kwargs={'order_number': order.order_number}))
+        self.assertRedirects(cancel_res, reverse('orders:detail', kwargs={'order_number': order.order_number}))
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+
+        # Production guard: DEBUG=False MUST completely disable mock mode and 404 mock gateway
+        with override_settings(DEBUG=False, SNAPPPAY_MOCK_MODE=True, SNAPPPAY_BASE_URL=''):
+            self.assertFalse(SnappPayService().mock_enabled)
+            self.assertFalse(SnappPayService().is_eligible(348000))
+            prod_gw = self.client.get(gw_url, {
+                'paymentToken': ps.snapppay_payment_token,
+                'returnURL': 'https://rayhaperfume.ir/orders/payment/callback/',
+            })
+            self.assertEqual(prod_gw.status_code, 404)
+
+    @override_settings(DEBUG=True, SNAPPPAY_MOCK_MODE=True, SNAPPPAY_BASE_URL='')
+    def test_failed_snapppay_direct_payment_cannot_succeed_via_retry_or_replay(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        post_res = self.client.post(reverse('pay'), {
+            'amount': '500000',
+            'payment_method': 'snapppay',
+            'description': 'تست ناموفق',
+        })
+        self.assertEqual(post_res.status_code, 200)
+        dp = DirectPayment.objects.get()
+
+        # Gateway returns state=FAILED
+        cb_res = self.client.post(reverse('pay_callback'), {
+            'transactionId': dp.snapppay_transaction_id,
+            'state': 'FAILED',
+            'amount': '5000000',
+        })
+        result_url = reverse('pay_result', kwargs={'tracking_number': dp.tracking_number})
+        self.assertRedirects(cb_res, result_url)
+
+        dp.refresh_from_db()
+        self.assertEqual(dp.status, DirectPayment.Status.FAILED)
+
+        # Result page for FAILED SnappPay must NOT render retry button
+        result_page = self.client.get(result_url)
+        self.assertEqual(result_page.status_code, 200)
+        self.assertNotContains(result_page, 'استعلام مجدد از اسنپ‌پی')
+        self.assertNotContains(result_page, 'بررسی مجدد وضعیت از اسنپ‌پی')
+
+        # Direct POST to retry endpoint must reject FAILED payment
+        retry_res = self.client.post(reverse('pay_retry_snapppay', kwargs={'tracking_number': dp.tracking_number}))
+        self.assertRedirects(retry_res, result_url)
+        dp.refresh_from_db()
+        self.assertEqual(dp.status, DirectPayment.Status.FAILED)
+
+        # Replaying state=OK callback on a FAILED payment must NOT resurrect it
+        replay_res = self.client.post(reverse('pay_callback'), {
+            'transactionId': dp.snapppay_transaction_id,
+            'state': 'OK',
+            'amount': '5000000',
+        })
+        self.assertRedirects(replay_res, result_url)
+        dp.refresh_from_db()
+        self.assertEqual(dp.status, DirectPayment.Status.FAILED)
+
+        # Mock gateway page must also block reuse after failure
+        gw_res = self.client.get(reverse('orders:snapppay_mock_gateway'), {
+            'paymentToken': dp.snapppay_payment_token,
+            'returnURL': 'http://testserver/pay/callback/',
+        })
+        self.assertEqual(gw_res.status_code, 200)
+        self.assertNotContains(gw_res, 'mock-snapppay-ok-btn')
+
+    @patch('apps.orders.views.SnappPayService.check_eligibility')
+    def test_pdp_dynamic_snapppay_widget_and_guest_eligible_endpoint(self, mock_eligible):
+        mock_eligible.return_value = {
+            'eligible': True,
+            'title_message': '۴ قسط بدون کارمزد اسنپ‌پی',
+            'description': 'پرداخت قسط اول اکنون و ۳ قسط بعدی ماهانه',
+        }
+        self.client.logout()
+
+        eligible_url = reverse('orders:snapppay_eligible')
+        pdp_res = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(pdp_res.status_code, 200)
+        self.assertContains(pdp_res, 'id="snapppay-installment-card"')
+        self.assertContains(pdp_res, f'data-eligible-url="{eligible_url}"')
+        self.assertContains(pdp_res, 'images/SnappPayLogo.svg')
+        self.assertNotContains(pdp_res, 'snapppay-pdp-title">پرداخت')
+
+        elig_res = self.client.get(eligible_url, {'amount': str(self.variant1.final_price)})
+        self.assertEqual(elig_res.status_code, 200)
+        self.assertEqual(elig_res.json(), {
+            'eligible': True,
+            'title_message': '۴ قسط بدون کارمزد اسنپ‌پی',
+            'description': 'پرداخت قسط اول اکنون و ۳ قسط بعدی ماهانه',
+        })
+        mock_eligible.assert_called_once_with(self.variant1.final_price)
+
+
+
+
+
+
