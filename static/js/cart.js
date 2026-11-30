@@ -382,18 +382,226 @@ function toggleWishlist(perfumeId, btn) {
 }
 
 /**
- * Apply Coupon
+ * Apply / Remove Coupon on Checkout
  */
+function _toPersianDigits(value) {
+    var digits = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+    return String(value).replace(/\d/g, function (d) {
+        return digits[parseInt(d, 10)];
+    });
+}
+
+function _formatPersianPrice(amount) {
+    var numeric = parseInt(amount, 10) || 0;
+    return _toPersianDigits(numeric.toLocaleString('en-US'));
+}
+
+function _buildPaymentMethodOption(value, titleText, descText, logoSrc, logoAlt, logoClass) {
+    var label = document.createElement('label');
+    label.className = 'payment-method-option';
+
+    var radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'payment_method';
+    radio.value = value;
+    label.appendChild(radio);
+
+    var copy = document.createElement('span');
+    copy.className = 'payment-method-copy';
+
+    var title = document.createElement('span');
+    title.className = 'payment-method-title';
+    title.textContent = titleText || '';
+    copy.appendChild(title);
+
+    if (descText) {
+        var desc = document.createElement('span');
+        desc.className = 'payment-method-description';
+        desc.textContent = descText;
+        copy.appendChild(desc);
+    }
+
+    label.appendChild(copy);
+
+    if (logoSrc) {
+        var logo = document.createElement('img');
+        logo.className = 'payment-method-logo ' + logoClass;
+        logo.src = logoSrc;
+        logo.alt = logoAlt;
+        label.appendChild(logo);
+    }
+
+    return label;
+}
+
+function _syncPaymentOption(optionsEl, config) {
+    var existingInput = optionsEl.querySelector('input[name="payment_method"][value="' + config.value + '"]');
+    var existingOption = existingInput ? existingInput.closest('.payment-method-option') : null;
+    var wasChecked = Boolean(existingInput && existingInput.checked);
+
+    if (config.eligible) {
+        if (existingOption) {
+            var titleEl = existingOption.querySelector('.payment-method-title');
+            if (titleEl) titleEl.textContent = config.title || '';
+            var copyEl = existingOption.querySelector('.payment-method-copy');
+            var descEl = existingOption.querySelector('.payment-method-description');
+            if (config.description) {
+                if (!descEl && copyEl) {
+                    descEl = document.createElement('span');
+                    descEl.className = 'payment-method-description';
+                    copyEl.appendChild(descEl);
+                }
+                if (descEl) descEl.textContent = config.description;
+            } else if (descEl) {
+                descEl.remove();
+            }
+        } else {
+            var newOption = _buildPaymentMethodOption(
+                config.value,
+                config.title,
+                config.description,
+                config.logoSrc,
+                config.logoAlt,
+                config.logoClass
+            );
+            if (config.beforeSelector) {
+                var beforeInput = optionsEl.querySelector(config.beforeSelector);
+                var beforeOption = beforeInput ? beforeInput.closest('.payment-method-option') : null;
+                if (beforeOption) {
+                    optionsEl.insertBefore(newOption, beforeOption);
+                    return;
+                }
+            }
+            optionsEl.appendChild(newOption);
+        }
+    } else if (existingOption) {
+        existingOption.remove();
+        if (wasChecked) {
+            var sepInput = optionsEl.querySelector('input[name="payment_method"][value="sep"]');
+            if (sepInput) sepInput.checked = true;
+        }
+    }
+}
+
+function _updateCheckoutAfterCoupon(data, applied) {
+    var optionsEl = document.querySelector('.payment-method-options');
+    if (!optionsEl) {
+        location.reload();
+        return;
+    }
+
+    var couponInput = document.getElementById('coupon-input');
+    var couponMsg = document.getElementById('coupon-message');
+    var finalPriceEl = document.getElementById('final-price');
+    var discountRow = document.getElementById('coupon-discount-row');
+    var shippingRow = document.getElementById('shipping-cost-row');
+
+    if (applied) {
+        if (couponInput) {
+            if (data.code) couponInput.value = data.code;
+            couponInput.disabled = true;
+        }
+        var applyBtn = document.getElementById('apply-coupon-btn');
+        if (applyBtn) {
+            applyBtn.id = 'remove-coupon-btn';
+            applyBtn.className = 'btn btn-danger';
+            applyBtn.textContent = 'حذف';
+            applyBtn.disabled = false;
+        }
+        if (couponMsg) {
+            couponMsg.innerHTML =
+                '<span class="coupon-success-tag" style="display:inline-flex; align-items:center; gap:6px; color:var(--success);">' +
+                    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' +
+                    '<span></span>' +
+                '</span>';
+            var tagText = couponMsg.querySelector('.coupon-success-tag span');
+            if (tagText) {
+                tagText.textContent = 'کد تخفیف ' + _toPersianDigits(data.discount_percent || '') + '% اعمال شده';
+            }
+        }
+        if (Number(data.discount) > 0) {
+            if (!discountRow && shippingRow && shippingRow.parentNode) {
+                discountRow = document.createElement('div');
+                discountRow.className = 'cart-summary-row discount';
+                discountRow.id = 'coupon-discount-row';
+                discountRow.innerHTML = '<span>تخفیف کد:</span><span id="coupon-discount-amount"></span>';
+                shippingRow.parentNode.insertBefore(discountRow, shippingRow);
+            }
+            var discountAmountEl = document.getElementById('coupon-discount-amount');
+            if (discountAmountEl) {
+                discountAmountEl.textContent = _formatPersianPrice(data.discount) + ' تومان';
+            }
+        } else if (discountRow) {
+            discountRow.remove();
+        }
+    } else {
+        if (couponInput) {
+            couponInput.value = '';
+            couponInput.disabled = false;
+        }
+        var removeBtn = document.getElementById('remove-coupon-btn');
+        if (removeBtn) {
+            removeBtn.id = 'apply-coupon-btn';
+            removeBtn.className = 'btn btn-primary';
+            removeBtn.textContent = 'اعمال';
+            removeBtn.disabled = false;
+        }
+        if (couponMsg) {
+            couponMsg.innerHTML = '';
+        }
+        if (discountRow) {
+            discountRow.remove();
+        }
+    }
+
+    if (finalPriceEl && typeof data.final_price !== 'undefined') {
+        finalPriceEl.textContent = _formatPersianPrice(data.final_price) + ' تومان';
+    }
+
+    var snapp = data.snapppay || {};
+    _syncPaymentOption(optionsEl, {
+        value: 'snapppay',
+        eligible: snapp.eligible === true,
+        title: snapp.title_message || '',
+        description: snapp.description || '',
+        logoSrc: optionsEl.dataset.snapppayLogo || '',
+        logoAlt: 'لوگوی اسنپ‌پی',
+        logoClass: 'payment-method-logo-snapppay',
+        beforeSelector: 'input[name="payment_method"][value="torobpay"]',
+    });
+
+    _syncPaymentOption(optionsEl, {
+        value: 'torobpay',
+        eligible: data.torobpay_eligible === true,
+        title: 'پرداخت اعتباری ترب‌پی',
+        description: 'خرید اقساطی چهارماهه، بدون سود و ضامن',
+        logoSrc: optionsEl.dataset.torobpayLogo || '',
+        logoAlt: 'لوگوی ترب‌پی',
+        logoClass: 'payment-method-logo-torob',
+    });
+
+    if (!optionsEl.querySelector('input[name="payment_method"]:checked')) {
+        var sepRadio = optionsEl.querySelector('input[name="payment_method"][value="sep"]');
+        if (sepRadio) sepRadio.checked = true;
+    }
+}
+
 document.addEventListener('DOMContentLoaded', function () {
-    var applyCouponBtn = document.getElementById('apply-coupon-btn');
-    if (applyCouponBtn) {
-        applyCouponBtn.addEventListener('click', function () {
-            var code = document.getElementById('coupon-input').value.trim();
+    var couponForm = document.querySelector('.coupon-form');
+    if (!couponForm) return;
+
+    couponForm.addEventListener('click', function (e) {
+        var applyBtn = e.target.closest('#apply-coupon-btn');
+        if (applyBtn) {
+            if (applyBtn.disabled) return;
+            var couponInput = document.getElementById('coupon-input');
+            var code = couponInput ? couponInput.value.trim() : '';
             if (!code) {
                 showToast('لطفاً کد تخفیف را وارد کنید', 'warning');
                 return;
             }
 
+            applyBtn.disabled = true;
             var formData = new FormData();
             formData.append('code', code);
 
@@ -405,24 +613,33 @@ document.addEventListener('DOMContentLoaded', function () {
                 },
                 body: formData,
             })
-            .then(function (res) { return res.json(); })
-            .then(function (data) {
-                if (data.error) {
-                    showToast(data.error, 'error');
+            .then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (data) {
+                    return { ok: res.ok, data: data };
+                });
+            })
+            .then(function (result) {
+                var data = result.data || {};
+                if (!result.ok || data.error) {
+                    applyBtn.disabled = false;
+                    showToast(data.error || 'خطا در اعمال کد تخفیف', 'error');
                 } else {
                     showToast(data.message, 'success');
-                    location.reload();
+                    _updateCheckoutAfterCoupon(data, true);
                 }
             })
             .catch(function () {
+                applyBtn.disabled = false;
                 showToast('خطا در ارتباط با سرور', 'error');
             });
-        });
-    }
+            return;
+        }
 
-    var removeCouponBtn = document.getElementById('remove-coupon-btn');
-    if (removeCouponBtn) {
-        removeCouponBtn.addEventListener('click', function () {
+        var removeBtn = e.target.closest('#remove-coupon-btn');
+        if (removeBtn) {
+            if (removeBtn.disabled) return;
+            removeBtn.disabled = true;
+
             fetch('/orders/coupon/remove/', {
                 method: 'POST',
                 headers: {
@@ -430,10 +647,25 @@ document.addEventListener('DOMContentLoaded', function () {
                     'X-Requested-With': 'XMLHttpRequest',
                 },
             })
-            .then(function () { location.reload(); })
+            .then(function (res) {
+                return res.json().catch(function () { return {}; }).then(function (data) {
+                    return { ok: res.ok, data: data };
+                });
+            })
+            .then(function (result) {
+                var data = result.data || {};
+                if (!result.ok || !data.success) {
+                    removeBtn.disabled = false;
+                    showToast(data.error || 'خطا در حذف کد تخفیف', 'error');
+                } else {
+                    if (data.message) showToast(data.message, 'info');
+                    _updateCheckoutAfterCoupon(data, false);
+                }
+            })
             .catch(function () {
+                removeBtn.disabled = false;
                 showToast('خطا', 'error');
             });
-        });
-    }
+        }
+    });
 });

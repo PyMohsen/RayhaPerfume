@@ -3,8 +3,10 @@
 All amounts sent to or received from SnappPay are in rials (IRR);
 this shop stores prices in toman (1 toman = 10 rials).
 """
+import hashlib
 import logging
 import re
+import threading
 import time
 from urllib.parse import urlencode, urlparse
 
@@ -17,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 _PERSIAN_ARABIC_DIGITS = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
 _ALLOWED_PAYMENT_METHOD_TYPES = {'POSTPAID', 'INSTALLMENT', 'FINANCING'}
+_ELIGIBILITY_LOCK_STRIPES = tuple(threading.Lock() for _ in range(64))
 
 
 class SnappPayError(Exception):
@@ -92,6 +95,8 @@ class SnappPayService:
     ONGOING_RETRY_DELAY = 1.5
     RATE_LIMIT_STATUS_CODES = {429, 502, 503, 504}
     RATE_LIMIT_RETRY_DELAYS = (1.0, 2.0)
+    ELIGIBILITY_CACHE_TTL = 60
+    ELIGIBILITY_STALE_TTL = 1800
     DEFAULT_COMMISSION_TYPE = 100
     TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
     _ERROR_MESSAGES = {
@@ -165,7 +170,9 @@ class SnappPayService:
     def _retry_delay_from_response(response, default_delay):
         headers = getattr(response, 'headers', None)
         retry_after = headers.get('Retry-After') if headers is not None and hasattr(headers, 'get') else None
-        if isinstance(retry_after, (str, bytes, int, float)):
+        if isinstance(retry_after, bytes):
+            retry_after = retry_after.decode('ascii', errors='ignore')
+        if isinstance(retry_after, (str, int, float)):
             try:
                 parsed = float(str(retry_after).strip())
                 if parsed > 0:
@@ -245,6 +252,7 @@ class SnappPayService:
         delays = self.RATE_LIMIT_RETRY_DELAYS if retry_rate_limit else ()
         max_attempts = 1 + len(delays)
         refreshed_auth = False
+        request_token = None
 
         attempt = 0
         while attempt < max_attempts:
@@ -253,7 +261,9 @@ class SnappPayService:
                     self._scoped_access_token = self._access_token(retry_rate_limit=retry_rate_limit)
                 token = self._scoped_access_token
             else:
-                token = self._access_token(retry_rate_limit=retry_rate_limit)
+                if request_token is None:
+                    request_token = self._access_token(retry_rate_limit=retry_rate_limit)
+                token = request_token
 
             try:
                 response = requests.request(
@@ -275,9 +285,11 @@ class SnappPayService:
                 raise SnappPayError('ارتباط با سرویس اسنپ‌پی برقرار نشد.') from exc
 
             status_code = getattr(response, 'status_code', None)
-            if status_code == 401 and self._use_scoped_token and not refreshed_auth:
+            if status_code == 401 and not refreshed_auth:
                 refreshed_auth = True
-                self._scoped_access_token = None
+                request_token = None
+                if self._use_scoped_token:
+                    self._scoped_access_token = None
                 continue
 
             if status_code in self.RATE_LIMIT_STATUS_CODES:
@@ -342,6 +354,31 @@ class SnappPayService:
             status_code=429,
         )
 
+    def _eligibility_cache_keys(self, amount_rial):
+        method_types = ','.join(self.payment_method_types)
+        raw_identity = f'{self.base_url}|{self.client_id}|{self.username}|{method_types}|{amount_rial}'
+        digest = hashlib.sha256(raw_identity.encode('utf-8')).hexdigest()[:24]
+        return (
+            f'snapppay:eligible:fresh:{digest}',
+            f'snapppay:eligible:stale:{digest}',
+            _ELIGIBILITY_LOCK_STRIPES[int(digest, 16) % len(_ELIGIBILITY_LOCK_STRIPES)],
+        )
+
+    def _fetch_eligibility_from_api(self, amount_rial, empty_result):
+        params = {'amount': amount_rial}
+        if self.payment_method_types:
+            params['paymentMethodTypes'] = ','.join(self.payment_method_types)
+
+        result = self._request('GET', self.ELIGIBLE_URL, params=params, retry_rate_limit=True)
+        if result.get('eligible') is not True:
+            return dict(empty_result)
+
+        return {
+            'eligible': True,
+            'title_message': str(result.get('title_message') or '').strip(),
+            'description': str(result.get('description') or '').strip(),
+        }
+
     def check_eligibility(self, amount_toman):
         """Query SnappPay eligibility and dynamic title/description for an amount in toman."""
         empty_result = {'eligible': False, 'title_message': '', 'description': ''}
@@ -365,19 +402,40 @@ class SnappPayService:
             if not self.configured:
                 return empty_result
 
-            params = {'amount': amount_rial}
-            if self.payment_method_types:
-                params['paymentMethodTypes'] = ','.join(self.payment_method_types)
+            fresh_ttl = int(getattr(settings, 'SNAPPPAY_ELIGIBILITY_CACHE_TTL', self.ELIGIBILITY_CACHE_TTL) or 0)
+            stale_ttl = int(getattr(settings, 'SNAPPPAY_ELIGIBILITY_STALE_TTL', self.ELIGIBILITY_STALE_TTL) or 0)
+            fresh_key, stale_key, lock = self._eligibility_cache_keys(amount_rial)
 
-            result = self._request('GET', self.ELIGIBLE_URL, params=params, retry_rate_limit=False)
-            if result.get('eligible') is not True:
-                return empty_result
+            if fresh_ttl > 0:
+                cached = cache.get(fresh_key)
+                if isinstance(cached, dict) and 'eligible' in cached:
+                    return dict(cached)
 
-            return {
-                'eligible': True,
-                'title_message': str(result.get('title_message') or '').strip(),
-                'description': str(result.get('description') or '').strip(),
-            }
+            with lock:
+                if fresh_ttl > 0:
+                    cached = cache.get(fresh_key)
+                    if isinstance(cached, dict) and 'eligible' in cached:
+                        return dict(cached)
+
+                try:
+                    eligibility = self._fetch_eligibility_from_api(amount_rial, empty_result)
+                except SnappPayTimeoutError as exc:
+                    if stale_ttl > 0:
+                        stale = cache.get(stale_key)
+                        if isinstance(stale, dict) and 'eligible' in stale:
+                            logger.warning(
+                                'Using cached SnappPay eligibility for amount=%s after transient error: %s',
+                                amount_rial,
+                                exc,
+                            )
+                            return dict(stale)
+                    return empty_result
+
+                if fresh_ttl > 0:
+                    cache.set(fresh_key, eligibility, timeout=fresh_ttl)
+                if stale_ttl > 0:
+                    cache.set(stale_key, eligibility, timeout=stale_ttl)
+                return dict(eligibility)
         except (SnappPayError, TypeError, ValueError):
             return empty_result
 

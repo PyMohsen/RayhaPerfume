@@ -90,13 +90,13 @@
             <div class="cart-summary-row discount"><span>تخفیف محصولات:</span><span>{{ discount_amount|price_format }} تومان</span></div>
             {% endif %}
             {% if coupon_discount > 0 %}
-            <div class="cart-summary-row discount"><span>تخفیف کد:</span><span id="coupon-discount-amount">{{ coupon_discount|price_format }} تومان</span></div>
+            <div class="cart-summary-row discount" id="coupon-discount-row"><span>تخفیف کد:</span><span id="coupon-discount-amount">{{ coupon_discount|price_format }} تومان</span></div>
             {% endif %}
-            <div class="cart-summary-row"><span>هزینه ارسال:</span><span>{% if shipping_cost > 0 %}{{ shipping_cost|price_format }} تومان{% else %}رایگان{% endif %}</span></div>
+            <div class="cart-summary-row" id="shipping-cost-row"><span>هزینه ارسال:</span><span>{% if shipping_cost > 0 %}{{ shipping_cost|price_format }} تومان{% else %}رایگان{% endif %}</span></div>
             <div class="cart-summary-row total"><span>مبلغ قابل پرداخت:</span><span id="final-price">{{ final_price|price_format }} تومان</span></div>
             <div class="checkout-payment-methods">
                 <h3 class="checkout-section-title">روش پرداخت</h3>
-                <div class="payment-method-options">
+                <div class="payment-method-options" data-snapppay-logo="{% static 'images/SnappPayLogo.svg' %}" data-torobpay-logo="{% static 'images/TorobLogo.png' %}">
                     <label class="payment-method-option">
                         <input type="radio" name="payment_method" value="sep" checked>
                         <span class="payment-method-copy">

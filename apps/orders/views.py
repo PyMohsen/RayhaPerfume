@@ -459,6 +459,8 @@ def apply_coupon_view(request):
     """اعمال کد تخفیف (AJAX)"""
     code = request.POST.get('code', '').strip().upper()
     cart = Cart(request)
+    if not cart:
+        return JsonResponse({'error': 'سبد خرید شما خالی است'}, status=400)
 
     try:
         coupon = CouponCode.objects.get(code__iexact=code)
@@ -475,15 +477,18 @@ def apply_coupon_view(request):
         }, status=400)
 
     discount = coupon.calculate_discount(total)
-    request.session['coupon_code'] = code
+    request.session['coupon_code'] = coupon.code
     shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
     final_price = total - discount + shipping_cost
 
     return JsonResponse({
         'success': True,
+        'code': coupon.code,
         'discount': discount,
+        'discount_percent': coupon.discount_percent,
         'final_price': final_price,
         'snapppay': SnappPayService().check_eligibility(final_price),
+        'torobpay_eligible': TorobPayService().is_eligible(final_price),
         'message': f'کد تخفیف {coupon.discount_percent}% اعمال شد',
     })
 
@@ -494,7 +499,25 @@ def remove_coupon_view(request):
     """حذف کد تخفیف"""
     if 'coupon_code' in request.session:
         del request.session['coupon_code']
-    return JsonResponse({'success': True})
+
+    cart = Cart(request)
+    if cart:
+        shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
+        final_price = cart.get_total_price() + shipping_cost
+        snapppay = SnappPayService().check_eligibility(final_price)
+        torobpay_eligible = TorobPayService().is_eligible(final_price)
+    else:
+        final_price = 0
+        snapppay = {'eligible': False, 'title_message': '', 'description': ''}
+        torobpay_eligible = False
+
+    return JsonResponse({
+        'success': True,
+        'final_price': final_price,
+        'snapppay': snapppay,
+        'torobpay_eligible': torobpay_eligible,
+        'message': 'کد تخفیف حذف شد',
+    })
 
 
 @login_required

@@ -1025,8 +1025,10 @@ class SnappPayServiceTests(TestCase):
     @patch('apps.orders.snapppay.requests.request')
     @patch('apps.orders.snapppay.requests.post')
     def test_check_eligibility_returns_dynamic_title_and_description(self, mock_post, mock_request):
+        from django.core.cache import cache
         from apps.orders.snapppay import SnappPayService
 
+        cache.clear()
         mock_post.return_value.raise_for_status.return_value = None
         mock_post.return_value.json.return_value = {'access_token': 'jwt-abc'}
         mock_request.return_value.ok = True
@@ -1045,6 +1047,102 @@ class SnappPayServiceTests(TestCase):
         self.assertEqual(res['title_message'], 'پرداخت ۴ قسطه و اعتباری اسنپ‌پی')
         self.assertEqual(res['description'], 'قسط اول ۲۵۰,۰۰۰ تومان')
         self.assertEqual(mock_request.call_args.kwargs['params'], {'amount': 1000000})
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+        SNAPPPAY_PAYMENT_METHOD_TYPES='',
+    )
+    @patch('apps.orders.snapppay.time.sleep')
+    @patch('apps.orders.snapppay.requests.request')
+    @patch('apps.orders.snapppay.requests.post')
+    def test_check_eligibility_caches_by_amount_retries_429_and_uses_stale_fallback(
+        self, mock_post, mock_request, mock_sleep
+    ):
+        from unittest.mock import MagicMock
+        from django.core.cache import cache
+        from apps.orders.snapppay import SnappPayService
+
+        cache.clear()
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.return_value = {'access_token': 'jwt-elig'}
+
+        resp_429 = MagicMock(status_code=429, ok=False, headers={'Retry-After': '1'})
+        resp_429.json.side_effect = ValueError('rate limited')
+
+        resp_ok_100k = MagicMock(status_code=200, ok=True, headers={})
+        resp_ok_100k.json.return_value = {
+            'successful': True,
+            'response': {
+                'eligible': True,
+                'title_message': '۴ قسط ۱۰۰ هزار تومان',
+                'description': 'قسط اول ۲۵ هزار تومان',
+            },
+        }
+
+        resp_ok_120k = MagicMock(status_code=200, ok=True, headers={})
+        resp_ok_120k.json.return_value = {
+            'successful': True,
+            'response': {
+                'eligible': True,
+                'title_message': '۴ قسط ۱۲۰ هزار تومان',
+                'description': 'قسط اول ۳۰ هزار تومان',
+            },
+        }
+
+        resp_ok_150k = MagicMock(status_code=200, ok=True, headers={})
+        resp_ok_150k.json.return_value = {
+            'successful': True,
+            'response': {
+                'eligible': True,
+                'title_message': '۴ قسط ۱۵۰ هزار تومان',
+                'description': 'قسط اول ۳۷.۵ هزار تومان',
+            },
+        }
+
+        service = SnappPayService()
+
+        # 1) Initial 429 on /eligible retries once using the same JWT token and succeeds
+        mock_request.side_effect = [resp_429, resp_ok_100k]
+        res1 = service.check_eligibility(100000)
+        self.assertTrue(res1['eligible'])
+        self.assertEqual(res1['title_message'], '۴ قسط ۱۰۰ هزار تومان')
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(mock_request.call_count, 2)
+        mock_sleep.assert_called_with(1.0)
+
+        # 2) Repeated check for the same amount hits fresh cache (0 extra SnappPay HTTP calls)
+        res2 = service.check_eligibility(100000)
+        self.assertEqual(res2, res1)
+        self.assertEqual(mock_post.call_count, 1)
+        self.assertEqual(mock_request.call_count, 2)
+
+        # 3) Different amount bypasses cache and calls SnappPay fresh
+        mock_request.side_effect = [resp_ok_120k]
+        res_120k = service.check_eligibility(120000)
+        self.assertEqual(res_120k['title_message'], '۴ قسط ۱۲۰ هزار تومان')
+        self.assertEqual(mock_request.call_count, 3)
+
+        # 4) After fresh cache expires, persistent 429 falls back to stale cache for the same amount
+        fresh_key, _, _ = service._eligibility_cache_keys(100000 * 10)
+        cache.delete(fresh_key)
+        mock_request.side_effect = [resp_429, resp_429, resp_429]
+        res_stale = service.check_eligibility(100000)
+        self.assertEqual(res_stale, res1)
+
+        # 5) Persistent 429 on an uncached amount returns ineligible and does NOT poison cache
+        mock_request.side_effect = [resp_429, resp_429, resp_429]
+        res_uncached_429 = service.check_eligibility(150000)
+        self.assertFalse(res_uncached_429['eligible'])
+
+        mock_request.side_effect = [resp_ok_150k]
+        res_recovered = service.check_eligibility(150000)
+        self.assertTrue(res_recovered['eligible'])
+        self.assertEqual(res_recovered['title_message'], '۴ قسط ۱۵۰ هزار تومان')
 
     @override_settings(
         SNAPPPAY_BASE_URL='https://stage.snapppay.example',
@@ -1871,6 +1969,98 @@ class SnappPayOrderAndAdminTests(TestCase):
             'description': 'پرداخت قسط اول اکنون و ۳ قسط بعدی ماهانه',
         })
         mock_eligible.assert_called_once_with(self.variant1.final_price)
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+        SNAPPPAY_PAYMENT_METHOD_TYPES='',
+        SHIPPING_COST=148000,
+    )
+    @patch('apps.orders.views.TorobPayService.is_eligible', return_value=False)
+    @patch('apps.orders.snapppay.requests.request')
+    @patch('apps.orders.snapppay.requests.post')
+    def test_coupon_apply_remove_and_checkout_refreshes_reuse_eligibility_cache(
+        self, mock_post, mock_request, _mock_torob
+    ):
+        from datetime import timedelta
+        from unittest.mock import MagicMock
+        from django.core.cache import cache
+        from django.utils import timezone
+        from apps.orders.models import CouponCode
+
+        cache.clear()
+        now = timezone.now()
+        CouponCode.objects.create(
+            code='OFF20',
+            discount_percent=20,
+            usage_limit=5,
+            is_active=True,
+            valid_from=now - timedelta(days=1),
+            valid_to=now + timedelta(days=1),
+        )
+
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.return_value = {'access_token': 'jwt-checkout'}
+
+        resp_348k = MagicMock(status_code=200, ok=True, headers={})
+        resp_348k.json.return_value = {
+            'successful': True,
+            'response': {
+                'eligible': True,
+                'title_message': 'پرداخت اقساطی ۳۴۸ هزار',
+                'description': 'قسط اول ۸۷ هزار تومان',
+            },
+        }
+        resp_308k = MagicMock(status_code=200, ok=True, headers={})
+        resp_308k.json.return_value = {
+            'successful': True,
+            'response': {
+                'eligible': True,
+                'title_message': 'پرداخت اقساطی ۳۰۸ هزار',
+                'description': 'قسط اول ۷۷ هزار تومان',
+            },
+        }
+        mock_request.side_effect = [resp_348k, resp_308k]
+
+        # 3 checkout refreshes only call SnappPay /eligible once (for 348,000 toman)
+        for _ in range(3):
+            res = self.client.get(reverse('orders:checkout'))
+            self.assertEqual(res.status_code, 200)
+            self.assertContains(res, 'پرداخت اقساطی ۳۴۸ هزار')
+        self.assertEqual(mock_request.call_count, 1)
+
+        # Applying coupon queries /eligible once for discounted total (308,000 toman)
+        apply_res = self.client.post(reverse('orders:apply_coupon'), {'code': 'off20'})
+        self.assertEqual(apply_res.status_code, 200)
+        apply_data = apply_res.json()
+        self.assertTrue(apply_data['success'])
+        self.assertEqual(apply_data['code'], 'OFF20')
+        self.assertEqual(apply_data['discount'], 40000)
+        self.assertEqual(apply_data['discount_percent'], 20)
+        self.assertEqual(apply_data['final_price'], 308000)
+        self.assertTrue(apply_data['snapppay']['eligible'])
+        self.assertEqual(apply_data['snapppay']['title_message'], 'پرداخت اقساطی ۳۰۸ هزار')
+        self.assertFalse(apply_data['torobpay_eligible'])
+        self.assertEqual(mock_request.call_count, 2)
+
+        # Refreshing checkout after applying coupon reuses cached 308,000 eligibility
+        after_coupon_res = self.client.get(reverse('orders:checkout'))
+        self.assertEqual(after_coupon_res.status_code, 200)
+        self.assertContains(after_coupon_res, 'پرداخت اقساطی ۳۰۸ هزار')
+        self.assertEqual(mock_request.call_count, 2)
+
+        # Removing coupon restores 348,000 and reuses cached eligibility without hitting SnappPay
+        remove_res = self.client.post(reverse('orders:remove_coupon'))
+        self.assertEqual(remove_res.status_code, 200)
+        remove_data = remove_res.json()
+        self.assertTrue(remove_data['success'])
+        self.assertEqual(remove_data['final_price'], 348000)
+        self.assertEqual(remove_data['snapppay']['title_message'], 'پرداخت اقساطی ۳۴۸ هزار')
+        self.assertEqual(mock_request.call_count, 2)
 
 
 @override_settings(
