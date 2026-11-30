@@ -107,6 +107,10 @@
         gap: var(--space-6);
     }
 
+    .product-gallery {
+        position: static;
+    }
+
     .gallery-main-img {
         height: 350px;
     }

@@ -131,18 +131,20 @@
                 </button>
             </div>
 
-            <div class="torob-installment-card" id="torob-installment-card" aria-label="خرید اقساطی با ترب‌پی" {% if not default_var or not default_var.is_available %}style="display: none;"{% endif %}>
-                <img class="torob-installment-mark" src="{% static 'images/TorobLogo.png' %}" alt="" aria-hidden="true">
-                <div class="torob-installment-copy">
-                    <p><strong>هر قسط با ترب‌پی:</strong> <strong id="torob-installment-amount">{% if default_var and default_var.is_available %}{{ default_var.final_price|divide_by_four|price_format }} تومان{% endif %}</strong></p>
-                    <p>۴ قسط ماهانه، بدون سود، چک و ضامن.</p>
+            <div class="installment-cards" id="installment-cards" {% if not default_var or not default_var.is_available %}style="display: none;"{% endif %}>
+                <div class="installment-card torob-installment-card" id="torob-installment-card" aria-label="خرید اقساطی با ترب‌پی" {% if not default_var or not default_var.is_available %}style="display: none;"{% endif %}>
+                    <img class="installment-card-mark torob-installment-mark" src="{% static 'images/TorobLogo.png' %}" alt="" aria-hidden="true">
+                    <div class="installment-card-copy torob-installment-copy">
+                        <p class="installment-card-title"><strong>هر قسط با ترب‌پی:</strong> <strong id="torob-installment-amount">{% if default_var and default_var.is_available %}{{ default_var.final_price|divide_by_four|price_format }} تومان{% endif %}</strong></p>
+                        <p class="installment-card-desc">۴ قسط ماهانه، بدون سود، چک و ضامن.</p>
+                    </div>
                 </div>
-            </div>
-            <div class="snapppay-installment-card" id="snapppay-installment-card" data-eligible-url="{% url 'orders:snapppay_eligible' %}" aria-label="خرید اقساطی با اسنپ‌پی" style="display: none;">
-                <img class="snapppay-installment-mark" src="{% static 'images/SnappPayLogo.svg' %}" alt="اسنپ‌پی">
-                <div class="snapppay-installment-copy">
-                    <p class="snapppay-installment-title" id="snapppay-pdp-title"></p>
-                    <p class="snapppay-installment-desc" id="snapppay-pdp-description"></p>
+                <div class="installment-card snapppay-installment-card" id="snapppay-installment-card" data-eligible-url="{% url 'orders:snapppay_eligible' %}" aria-label="خرید اقساطی با اسنپ‌پی" {% if not default_var or not default_var.is_available %}style="display: none;"{% endif %}>
+                    <img class="installment-card-mark snapppay-installment-mark" src="{% static 'images/SnappPayLogo.svg' %}" alt="اسنپ‌پی">
+                    <div class="installment-card-copy snapppay-installment-copy">
+                        <p class="installment-card-title snapppay-installment-title" id="snapppay-pdp-title"><strong>هر قسط با اسنپ‌پی:</strong> <strong id="snapppay-installment-amount">{% if default_var and default_var.is_available %}{{ default_var.final_price|divide_by_four|price_format }} تومان{% endif %}</strong></p>
+                        <p class="installment-card-desc snapppay-installment-desc" id="snapppay-pdp-description">۴ قسط ماهانه، بدون سود، چک و ضامن.</p>
+                    </div>
                 </div>
             </div>
             {% endwith %}
@@ -624,6 +626,7 @@ const qtySelector = document.getElementById('quantity-selector');
 const qtyInput = document.getElementById('quantity');
 const qtyMinus = document.getElementById('qty-minus');
 const qtyPlus = document.getElementById('qty-plus');
+const installmentCardsWrap = document.getElementById('installment-cards');
 const torobCard = document.getElementById('torob-installment-card');
 const torobAmount = document.getElementById('torob-installment-amount');
 const snappCard = document.getElementById('snapppay-installment-card');
@@ -633,8 +636,26 @@ let snappAbortController = null;
 let snappEligibleSeq = 0;
 const cartIconSvg = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>';
 
-function updateSnappPayPDP(amount, isAvailable) {
-    if (!snappCard || !snappCard.dataset.eligibleUrl) return;
+function formatInstallmentPrice(val) {
+    if (typeof formatPrice === 'function') {
+        return formatPrice(val);
+    }
+    const num = parseInt(val || '0', 10);
+    return isNaN(num) ? '۰' : num.toLocaleString('fa-IR');
+}
+
+function renderDefaultSnappPayCopy(installment) {
+    if (snappTitle && installment) {
+        snappTitle.innerHTML = '<strong>هر قسط با اسنپ‌پی:</strong> <strong id="snapppay-installment-amount">' + formatInstallmentPrice(installment) + ' تومان</strong>';
+    }
+    if (snappDesc) {
+        snappDesc.textContent = '۴ قسط ماهانه، بدون سود، چک و ضامن.';
+        snappDesc.style.display = '';
+    }
+}
+
+function updateSnappPayPDP(amount, isAvailable, installment) {
+    if (!snappCard) return;
     if (snappAbortController) {
         snappAbortController.abort();
         snappAbortController = null;
@@ -645,6 +666,13 @@ function updateSnappPayPDP(amount, isAvailable) {
         snappCard.style.display = 'none';
         return;
     }
+
+    if (installment) {
+        renderDefaultSnappPayCopy(installment);
+    }
+    snappCard.style.display = 'flex';
+
+    if (!snappCard.dataset.eligibleUrl) return;
     snappAbortController = new AbortController();
     fetch(snappCard.dataset.eligibleUrl + '?amount=' + encodeURIComponent(numericAmount), {
         signal: snappAbortController.signal,
@@ -663,15 +691,10 @@ function updateSnappPayPDP(amount, isAvailable) {
                 snappDesc.style.display = 'none';
             }
             snappCard.style.display = 'flex';
-        } else {
-            snappCard.style.display = 'none';
         }
     })
     .catch(function(err) {
         if (err && err.name === 'AbortError') return;
-        if (seq === snappEligibleSeq) {
-            snappCard.style.display = 'none';
-        }
     });
 }
 
@@ -681,7 +704,7 @@ function updateVariantUI(input) {
     const installment = input.dataset.installment;
     const finalPrice = input.dataset.finalPrice;
 
-    updateSnappPayPDP(finalPrice, isAvailable);
+    updateSnappPayPDP(finalPrice, isAvailable, installment);
 
     if (isAvailable) {
         if (addCartBtn) {
@@ -696,10 +719,13 @@ function updateVariantUI(input) {
         if (qtyMinus) qtyMinus.disabled = false;
         if (qtyPlus) qtyPlus.disabled = false;
 
+        if (installmentCardsWrap) {
+            installmentCardsWrap.style.display = '';
+        }
         if (torobCard) {
             torobCard.style.display = 'flex';
             if (torobAmount && installment) {
-                torobAmount.textContent = formatPrice(installment) + ' تومان';
+                torobAmount.textContent = formatInstallmentPrice(installment) + ' تومان';
             }
         }
     } else {
@@ -715,6 +741,9 @@ function updateVariantUI(input) {
         if (qtyMinus) qtyMinus.disabled = true;
         if (qtyPlus) qtyPlus.disabled = true;
 
+        if (installmentCardsWrap) {
+            installmentCardsWrap.style.display = 'none';
+        }
         if (torobCard) {
             torobCard.style.display = 'none';
         }
@@ -735,7 +764,11 @@ document.querySelectorAll('.variant-option').forEach(opt => {
 
 const initialVariantInput = document.querySelector('input[name="variant"]:checked');
 if (initialVariantInput) {
-    updateSnappPayPDP(initialVariantInput.dataset.finalPrice, initialVariantInput.dataset.available === 'true');
+    updateSnappPayPDP(
+        initialVariantInput.dataset.finalPrice,
+        initialVariantInput.dataset.available === 'true',
+        initialVariantInput.dataset.installment
+    );
 }
 
 // Quantity

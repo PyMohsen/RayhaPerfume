@@ -510,8 +510,15 @@
 .product-detail {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--space-10);
-    padding: var(--space-8) 0;
+    align-items: start;
+    gap: var(--space-8);
+    padding: var(--space-6) 0 var(--space-4);
+}
+
+.product-gallery {
+    position: sticky;
+    top: 120px;
+    align-self: start;
 }
 
 .gallery-main {
@@ -562,7 +569,7 @@
 }
 
 .product-info {
-    padding: var(--space-4) 0;
+    padding: 0;
 }
 
 .product-title {
@@ -604,8 +611,8 @@
 
 /* Variants */
 .product-variants {
-    margin: var(--space-6) 0;
-    padding: var(--space-6);
+    margin: var(--space-4) 0;
+    padding: var(--space-5);
     background: var(--gray-50);
     border-radius: var(--radius-xl);
 }
@@ -700,7 +707,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    margin-bottom: var(--space-6);
+    margin-bottom: var(--space-4);
 }
 
 .quantity-selector {
@@ -796,7 +803,7 @@
 
 /* ---------- Product Tabs ---------- */
 .product-tabs {
-    margin-top: var(--space-10);
+    margin-top: var(--space-6);
     background: var(--white);
     border-radius: var(--radius-xl);
     box-shadow: var(--shadow);
@@ -1242,7 +1249,7 @@
 
 /* Related Section */
 .related-section {
-    padding-top: var(--space-12);
+    padding: var(--space-10) 0 var(--space-6);
 }
 
 /* ---------- Shop Layout ---------- */
@@ -4451,92 +4458,86 @@ body.drawer-open {
     .payment-method-description { font-size: 11px; }
 }
 
-/* TorobPay installment information on the product page */
-.torob-installment-card {
+/* Installment payment cards on the product page (TorobPay & SnappPay) */
+.installment-cards {
     display: flex;
-    align-items: center;
-    gap: 1.25rem;
-    min-height: 112px;
-    margin-top: 1rem;
-    margin-bottom: 1rem;
-    padding: 1.25rem 1.5rem;
-    border: 1px solid #e5e7eb;
-    border-radius: 18px;
-    background: #fff;
+    flex-direction: column;
+    gap: 0.625rem;
+    margin-bottom: var(--space-4);
 }
 
-.torob-installment-mark {
-    width: 68px;
-    height: 68px;
-    flex: 0 0 68px;
-    object-fit: contain;
-}
-
-.torob-installment-copy p {
-    margin: .25rem 0;
-    font-size: 1.1rem;
-}
-
-.torob-installment-copy p:first-child {
-    font-size: 1.2rem;
-}
-
-@media (max-width: 480px) {
-    .torob-installment-card { gap: .85rem; padding: 1rem; }
-    .torob-installment-mark { width: 54px; height: 54px; flex-basis: 54px; }
-    .torob-installment-copy p, .torob-installment-copy p:first-child { font-size: .95rem; }
-}
-
-/* SnappPay dynamic installment information on the product page (per SnappPay PDP Guidelines) */
+.installment-card,
+.torob-installment-card,
 .snapppay-installment-card {
     display: flex;
     align-items: center;
-    gap: 16px;
-    margin-top: .75rem;
-    margin-bottom: 1rem;
-    padding: 1rem 1.25rem;
-    border: 1px solid #EBECF2;
-    border-radius: 16px;
-    background: #FFFFFF;
-    transition: border-color var(--transition-fast);
+    gap: 0.85rem;
+    min-height: 0;
+    margin: 0;
+    padding: 0.7rem 1rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 14px;
+    background: #fff;
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 
+.installment-card:hover,
+.torob-installment-card:hover,
 .snapppay-installment-card:hover {
-    border-color: #D2D4DD;
+    border-color: #d1d5db;
+    box-shadow: var(--shadow-sm);
 }
 
+.installment-card-mark,
+.torob-installment-mark,
 .snapppay-installment-mark {
-    width: 40px;
-    height: 40px;
-    flex: 0 0 40px;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
     object-fit: contain;
+    border-radius: 10px;
 }
 
+.installment-card-copy,
+.torob-installment-copy,
 .snapppay-installment-copy {
     min-width: 0;
+    flex: 1;
 }
 
+.installment-card-title,
+.torob-installment-copy p:first-child,
 .snapppay-installment-title {
-    margin: 0 0 .25rem 0;
-    color: #1A1C23;
-    font-size: 15px;
+    margin: 0 0 0.15rem 0;
+    color: #1a1c23;
+    font-size: 0.9rem;
     font-weight: 700;
     line-height: 1.5;
 }
 
+.installment-card-desc,
+.torob-installment-copy p:last-child,
 .snapppay-installment-desc {
     margin: 0;
     color: #616475;
-    font-size: 13px;
+    font-size: 0.8rem;
     font-weight: 400;
-    line-height: 1.55;
+    line-height: 1.5;
 }
 
 @media (max-width: 480px) {
-    .snapppay-installment-card { gap: 12px; padding: .9rem 1rem; }
-    .snapppay-installment-mark { width: 32px; height: 32px; flex-basis: 32px; }
-    .snapppay-installment-title { font-size: 14px; }
-    .snapppay-installment-desc { font-size: 12px; }
+    .installment-card,
+    .torob-installment-card,
+    .snapppay-installment-card { gap: 0.7rem; padding: 0.65rem 0.85rem; }
+    .installment-card-mark,
+    .torob-installment-mark,
+    .snapppay-installment-mark { width: 34px; height: 34px; flex-basis: 34px; }
+    .installment-card-title,
+    .torob-installment-copy p:first-child,
+    .snapppay-installment-title { font-size: 0.84rem; }
+    .installment-card-desc,
+    .torob-installment-copy p:last-child,
+    .snapppay-installment-desc { font-size: 0.74rem; }
 }
 
 /* ============================================

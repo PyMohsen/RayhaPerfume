@@ -478,4 +478,45 @@ class PerfumeSpecsVolumeTests(TestCase):
         self.assertIn('<td>ناموجود</td>', content)
 
 
+class ProductDetailInstallmentCardsTests(TestCase):
+    """تست نمایش کارت‌های خرید اقساطی ترب‌پی و اسنپ‌پی در صفحه جزئیات محصول"""
+
+    def setUp(self):
+        self.client = Client()
+        self.gender = Gender.objects.create(name='مردانه', slug='مردانه')
+        self.perfume = Perfume.objects.create(
+            name='اونتوس تست',
+            name_en='Aventus Test',
+            slug='aventus-test',
+            brand='کرید',
+            gender=self.gender,
+            is_active=True,
+        )
+
+    def test_both_installment_cards_rendered_when_variant_available(self):
+        PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=4000000, stock=5, sku='AVN-100')
+
+        response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode('utf-8')
+        self.assertIn('id="installment-cards"', content)
+        self.assertIn('id="torob-installment-card"', content)
+        self.assertIn('id="snapppay-installment-card"', content)
+        self.assertIn('هر قسط با ترب‌پی:', content)
+        self.assertIn('هر قسط با اسنپ‌پی:', content)
+        self.assertIn('id="snapppay-installment-amount">۱,۰۰۰,۰۰۰ تومان</strong>', content)
+        self.assertNotIn('id="snapppay-installment-card" data-eligible-url="/orders/snapppay/eligible/" aria-label="خرید اقساطی با اسنپ‌پی" style="display: none;"', content)
+
+    def test_installment_cards_hidden_when_unavailable(self):
+        PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=4000000, stock=0, sku='AVN-100-OOS')
+
+        response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode('utf-8')
+        self.assertIn('id="installment-cards" style="display: none;"', content)
+        self.assertIn('id="torob-installment-card" aria-label="خرید اقساطی با ترب‌پی" style="display: none;"', content)
+        self.assertIn('id="snapppay-installment-card"', content)
+
+
+
 
