@@ -1296,6 +1296,70 @@ class SnappPayServiceTests(TestCase):
             mock_sleep.assert_called_once_with(service.ONGOING_RETRY_DELAY)
             self.assertEqual(mock_cancel.call_count, 2)
 
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+    )
+    @patch('apps.orders.snapppay.time.sleep')
+    @patch('apps.orders.snapppay.requests.request')
+    @patch('apps.orders.snapppay.requests.post')
+    def test_request_retries_429_invalid_json_and_verify_falls_back_on_status_429(
+        self, mock_post, mock_request, mock_sleep
+    ):
+        from unittest.mock import MagicMock
+        from apps.orders.snapppay import SnappPayRateLimitError, SnappPayService, SnappPayTimeoutError
+
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.raise_for_status.return_value = None
+        mock_post.return_value.json.return_value = {'access_token': 'jwt-scoped'}
+
+        resp_429_html = MagicMock(status_code=429, ok=False, headers={'Retry-After': '1'})
+        resp_429_html.json.side_effect = ValueError('Expecting value')
+
+        resp_status_ok = MagicMock(status_code=200, ok=True, headers={})
+        resp_status_ok.json.return_value = {
+            'successful': True,
+            'response': {'transactionId': 'SP1', 'status': 'PENDING', 'amount': 1000000},
+        }
+
+        # 1) Transient 429 invalid JSON on /status recovers on retry
+        mock_request.side_effect = [resp_429_html, resp_status_ok]
+        service = SnappPayService()
+        res = service.get_status('tok-1')
+        self.assertEqual(res['status'], 'PENDING')
+        mock_sleep.assert_called_with(1.0)
+
+        # 2) Persistent 429 invalid JSON raises SnappPayRateLimitError (a SnappPayTimeoutError subclass)
+        mock_request.side_effect = [resp_429_html, resp_429_html, resp_429_html]
+        with self.assertRaises(SnappPayRateLimitError) as ctx:
+            service.get_status('tok-1')
+        self.assertIsInstance(ctx.exception, SnappPayTimeoutError)
+        self.assertEqual(ctx.exception.status_code, 429)
+
+        # 3) If initial /status stays 429 in verify_and_settle_transaction, it falls back
+        #    directly to verify -> settle and reuses the scoped JWT token within the flow.
+        mock_post.reset_mock()
+        resp_verify_ok = MagicMock(status_code=200, ok=True, headers={})
+        resp_verify_ok.json.return_value = {'successful': True, 'response': {'transactionId': 'SP1'}}
+        resp_settle_ok = MagicMock(status_code=200, ok=True, headers={})
+        resp_settle_ok.json.return_value = {'successful': True, 'response': {'transactionId': 'SP1'}}
+
+        mock_request.side_effect = [
+            resp_429_html, resp_429_html, resp_429_html,
+            resp_verify_ok,
+            resp_settle_ok,
+        ]
+        tx_id = service.verify_and_settle_transaction(
+            payment_token='tok-1',
+            expected_transaction_id='SP1',
+            expected_amount_toman=100000,
+        )
+        self.assertEqual(tx_id, 'SP1')
+        self.assertEqual(mock_post.call_count, 1)
+
 
 @override_settings(
     SECURE_SSL_REDIRECT=False,
@@ -2219,6 +2283,35 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
         ps.refresh_from_db()
         self.assertEqual(ps.status, PaymentSession.Status.PENDING)
         self.assertIsNone(ps.order)
+
+    def test_snapppay_callback_429_rate_limit_keeps_session_pending_and_allows_retry(self):
+        from apps.orders.snapppay import SnappPayRateLimitError
+
+        ps = self._create_pending_session(
+            session_key='RP-429TEST1',
+            snapp_tx_id='SP42900001',
+            snapp_token='tok-429-1',
+            age_minutes=1,
+        )
+
+        with patch(
+            'apps.orders.views.SnappPayService.verify_and_settle_transaction',
+            side_effect=SnappPayRateLimitError('429 rate limited', status_code=429),
+        ):
+            cb_res = self.client.post(reverse('orders:payment_callback'), {
+                'transactionId': ps.snapppay_transaction_id,
+                'state': 'OK',
+                'amount': str(ps.final_price * 10),
+            })
+            self.assertRedirects(cb_res, reverse('orders:payment_failure'))
+
+        ps.refresh_from_db()
+        self.assertEqual(ps.status, PaymentSession.Status.PENDING)
+
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=ps.snapppay_transaction_id):
+            retry_res = self.client.post(reverse('orders:snapppay_retry', kwargs={'order_number': ps.session_key}))
+        self.assertRedirects(retry_res, reverse('orders:detail', kwargs={'order_number': ps.session_key}))
+        self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
 
 
 

@@ -365,6 +365,8 @@ def reconcile_pending_payment_session(
         except SnappPayTimeoutError as exc:
             return 'pending', None, str(exc)
         except SnappPayError as exc:
+            if exc.status_code == 429 or exc.error_code == 1053:
+                return 'pending', None, str(exc)
             if is_expired or exc.error_code in (1007, 1036):
                 _mark_payment_session_failed(payment_session)
                 return 'failed', None, str(exc)
@@ -830,6 +832,12 @@ def payment_callback_view(request):
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except SnappPayError as exc:
+            if exc.status_code == 429 or exc.error_code == 1053:
+                logger.warning('SnappPay verification/settlement rate-limited or ongoing for session %s: %s', payment_session.session_key, exc)
+                request.session['pending_payment_session'] = payment_session.session_key
+                request.session['skip_auto_reconcile_once'] = True
+                _restore_snapppay_cart(request, payment_session)
+                return redirect('orders:payment_failure')
             logger.error('SnappPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
@@ -1775,7 +1783,11 @@ def reconcile_pending_direct_payment(
         if outcome == 'completed':
             payment.refresh_from_db()
             return 'completed', payment, message
-        if outcome == 'terminal' or (outcome == 'error' and (is_expired or error_code in (1007, 1036))):
+        if outcome == 'terminal' or (
+            outcome == 'error'
+            and error_code != 1053
+            and (is_expired or error_code in (1007, 1036))
+        ):
             _mark_direct_payment_failed(payment)
             return 'failed', None, message
         return 'pending', None, message

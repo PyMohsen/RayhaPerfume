@@ -33,6 +33,10 @@ class SnappPayTimeoutError(SnappPayError):
     """Raised when a SnappPay request times out or experiences a transport failure."""
 
 
+class SnappPayRateLimitError(SnappPayTimeoutError):
+    """Raised when SnappPay returns HTTP 429 rate-limit / too many requests."""
+
+
 class SnappPayTerminalError(SnappPayError):
     """Raised when SnappPay reports a definitive terminal failure or payload mismatch."""
 
@@ -86,6 +90,8 @@ class SnappPayService:
     REQUEST_TIMEOUT = (10, 30)
     VERIFY_TIMEOUT = (10, 30)
     ONGOING_RETRY_DELAY = 1.5
+    RATE_LIMIT_STATUS_CODES = {429, 502, 503, 504}
+    RATE_LIMIT_RETRY_DELAYS = (1.0, 2.0)
     DEFAULT_COMMISSION_TYPE = 100
     TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
     _ERROR_MESSAGES = {
@@ -114,6 +120,8 @@ class SnappPayService:
         self.forced_payment_method_types = _parse_method_types(
             getattr(settings, 'SNAPPPAY_FORCED_PAYMENT_METHOD_TYPES', '')
         )
+        self._use_scoped_token = False
+        self._scoped_access_token = None
 
     @property
     def configured(self):
@@ -153,7 +161,20 @@ class SnappPayService:
             data['status'] = 'REVERT'
             self._save_mock_tx(payment_token, data)
 
-    def _access_token(self):
+    @staticmethod
+    def _retry_delay_from_response(response, default_delay):
+        headers = getattr(response, 'headers', None)
+        retry_after = headers.get('Retry-After') if headers is not None and hasattr(headers, 'get') else None
+        if isinstance(retry_after, (str, bytes, int, float)):
+            try:
+                parsed = float(str(retry_after).strip())
+                if parsed > 0:
+                    return min(max(parsed, 0.5), 3.0)
+            except (TypeError, ValueError):
+                pass
+        return default_delay
+
+    def _access_token(self, *, retry_rate_limit=True):
         """Fetch a fresh OAuth JWT access token.
 
         Per SnappPay documentation, JWT access tokens must NOT be cached.
@@ -161,83 +182,165 @@ class SnappPayService:
         if not self.configured:
             raise SnappPayError('تنظیمات اتصال اسنپ‌پی کامل نیست.')
 
-        try:
-            response = requests.post(
-                self.base_url + self.TOKEN_URL,
-                auth=(self.client_id, self.client_secret),
-                data={
-                    'grant_type': 'password',
-                    'scope': 'online-merchant',
-                    'username': self.username,
-                    'password': self.password,
-                },
-                timeout=self.REQUEST_TIMEOUT,
-            )
-            response.raise_for_status()
-            data = response.json()
-        except (requests.Timeout, requests.ConnectionError) as exc:
-            logger.warning('SnappPay authentication timed out or failed to connect: %s', exc)
-            raise SnappPayTimeoutError('ارتباط با سرویس احراز هویت اسنپ‌پی برقرار نشد.') from exc
-        except (requests.RequestException, ValueError) as exc:
-            logger.warning('SnappPay authentication request failed: %s', exc)
-            raise SnappPayError('احراز هویت در اسنپ‌پی انجام نشد.') from exc
+        delays = self.RATE_LIMIT_RETRY_DELAYS if retry_rate_limit else ()
+        max_attempts = 1 + len(delays)
+
+        for attempt in range(max_attempts):
+            try:
+                response = requests.post(
+                    self.base_url + self.TOKEN_URL,
+                    auth=(self.client_id, self.client_secret),
+                    data={
+                        'grant_type': 'password',
+                        'scope': 'online-merchant',
+                        'username': self.username,
+                        'password': self.password,
+                    },
+                    headers={'Accept': 'application/json'},
+                    timeout=self.REQUEST_TIMEOUT,
+                )
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                logger.warning('SnappPay authentication timed out or failed to connect: %s', exc)
+                raise SnappPayTimeoutError('ارتباط با سرویس احراز هویت اسنپ‌پی برقرار نشد.') from exc
+            except requests.RequestException as exc:
+                logger.warning('SnappPay authentication request failed: %s', exc)
+                raise SnappPayError('احراز هویت در اسنپ‌پی انجام نشد.') from exc
+
+            status_code = getattr(response, 'status_code', None)
+            if status_code in self.RATE_LIMIT_STATUS_CODES:
+                logger.warning(
+                    'SnappPay authentication returned HTTP %s (attempt %d/%d)',
+                    status_code,
+                    attempt + 1,
+                    max_attempts,
+                )
+                if attempt < max_attempts - 1:
+                    time.sleep(self._retry_delay_from_response(response, delays[attempt]))
+                    continue
+                if status_code == 429:
+                    raise SnappPayRateLimitError(
+                        'سرویس احراز هویت اسنپ‌پی موقتاً با محدودیت درخواست مواجه است.',
+                        status_code=429,
+                    )
+                raise SnappPayTimeoutError(
+                    'سرویس احراز هویت اسنپ‌پی موقتاً در دسترس نیست.',
+                    status_code=status_code,
+                )
+
+            try:
+                response.raise_for_status()
+                data = response.json()
+                break
+            except (requests.RequestException, ValueError) as exc:
+                logger.warning('SnappPay authentication request failed (status=%s): %s', status_code, exc)
+                raise SnappPayError('احراز هویت در اسنپ‌پی انجام نشد.', status_code=status_code) from exc
 
         token = data.get('access_token') if isinstance(data, dict) else None
         if not token or not isinstance(token, str):
             raise SnappPayError('پاسخ احراز هویت اسنپ‌پی معتبر نیست.')
         return token
 
-    def _request(self, method, path, *, params=None, payload=None, timeout=None):
-        token = self._access_token()
+    def _request(self, method, path, *, params=None, payload=None, timeout=None, retry_rate_limit=True):
         request_timeout = timeout or self.REQUEST_TIMEOUT
+        delays = self.RATE_LIMIT_RETRY_DELAYS if retry_rate_limit else ()
+        max_attempts = 1 + len(delays)
+        refreshed_auth = False
 
-        try:
-            response = requests.request(
-                method,
-                self.base_url + path,
-                headers={'Authorization': f'Bearer {token}'},
-                params=params,
-                json=payload,
-                timeout=request_timeout,
-            )
-        except (requests.Timeout, requests.ConnectionError) as exc:
-            logger.warning('SnappPay %s failed with timeout/connection error: %s', path, exc)
-            raise SnappPayTimeoutError('ارتباط با سرویس اسنپ‌پی به دلیل کندی شبکه برقرار نشد.') from exc
-        except requests.RequestException as exc:
-            logger.warning('SnappPay %s request failed: %s', path, exc)
-            raise SnappPayError('ارتباط با سرویس اسنپ‌پی برقرار نشد.') from exc
+        attempt = 0
+        while attempt < max_attempts:
+            if self._use_scoped_token:
+                if self._scoped_access_token is None:
+                    self._scoped_access_token = self._access_token(retry_rate_limit=retry_rate_limit)
+                token = self._scoped_access_token
+            else:
+                token = self._access_token(retry_rate_limit=retry_rate_limit)
 
-        try:
-            data = response.json()
-        except ValueError as exc:
-            logger.warning('SnappPay %s returned invalid JSON (status=%s)', path, response.status_code)
-            raise SnappPayError('پاسخ دریافتی از اسنپ‌پی معتبر نیست.') from exc
+            try:
+                response = requests.request(
+                    method,
+                    self.base_url + path,
+                    headers={
+                        'Authorization': f'Bearer {token}',
+                        'Accept': 'application/json',
+                    },
+                    params=params,
+                    json=payload,
+                    timeout=request_timeout,
+                )
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                logger.warning('SnappPay %s failed with timeout/connection error: %s', path, exc)
+                raise SnappPayTimeoutError('ارتباط با سرویس اسنپ‌پی به دلیل کندی شبکه برقرار نشد.') from exc
+            except requests.RequestException as exc:
+                logger.warning('SnappPay %s request failed: %s', path, exc)
+                raise SnappPayError('ارتباط با سرویس اسنپ‌پی برقرار نشد.') from exc
 
-        if not response.ok or not isinstance(data, dict) or data.get('successful') is not True:
-            error_data = data.get('errorData') if isinstance(data, dict) else None
-            error_code = None
-            if isinstance(error_data, dict):
-                try:
-                    raw_code = error_data.get('errorCode')
-                    if raw_code is not None:
-                        error_code = int(raw_code)
-                except (TypeError, ValueError):
-                    error_code = None
-            logger.warning(
-                'SnappPay %s returned error (status=%s, errorData=%s)',
-                path,
-                response.status_code,
-                error_data,
-            )
-            message = self._ERROR_MESSAGES.get(error_code, 'اسنپ‌پی درخواست را نپذیرفت.')
-            raise SnappPayError(
-                message,
-                status_code=response.status_code,
-                error_code=error_code,
-                error_data=error_data,
-            )
+            status_code = getattr(response, 'status_code', None)
+            if status_code == 401 and self._use_scoped_token and not refreshed_auth:
+                refreshed_auth = True
+                self._scoped_access_token = None
+                continue
 
-        return data.get('response') or {}
+            if status_code in self.RATE_LIMIT_STATUS_CODES:
+                logger.warning(
+                    'SnappPay %s returned HTTP %s (attempt %d/%d)',
+                    path,
+                    status_code,
+                    attempt + 1,
+                    max_attempts,
+                )
+                if attempt < max_attempts - 1:
+                    time.sleep(self._retry_delay_from_response(response, delays[attempt]))
+                    attempt += 1
+                    continue
+                if status_code == 429:
+                    raise SnappPayRateLimitError(
+                        'سرویس اسنپ‌پی موقتاً با محدودیت درخواست مواجه است؛ لطفاً چند لحظه بعد دوباره بررسی کنید.',
+                        status_code=429,
+                    )
+                raise SnappPayTimeoutError(
+                    'سرویس اسنپ‌پی موقتاً در دسترس نیست؛ لطفاً چند لحظه بعد دوباره بررسی کنید.',
+                    status_code=status_code,
+                )
+
+            try:
+                data = response.json()
+            except ValueError as exc:
+                logger.warning('SnappPay %s returned invalid JSON (status=%s)', path, status_code)
+                raise SnappPayError(
+                    'پاسخ دریافتی از اسنپ‌پی معتبر نیست.',
+                    status_code=status_code,
+                ) from exc
+
+            if not response.ok or not isinstance(data, dict) or data.get('successful') is not True:
+                error_data = data.get('errorData') if isinstance(data, dict) else None
+                error_code = None
+                if isinstance(error_data, dict):
+                    try:
+                        raw_code = error_data.get('errorCode')
+                        if raw_code is not None:
+                            error_code = int(raw_code)
+                    except (TypeError, ValueError):
+                        error_code = None
+                logger.warning(
+                    'SnappPay %s returned error (status=%s, errorData=%s)',
+                    path,
+                    status_code,
+                    error_data,
+                )
+                message = self._ERROR_MESSAGES.get(error_code, 'اسنپ‌پی درخواست را نپذیرفت.')
+                raise SnappPayError(
+                    message,
+                    status_code=status_code,
+                    error_code=error_code,
+                    error_data=error_data,
+                )
+
+            return data.get('response') or {}
+
+        raise SnappPayRateLimitError(
+            'سرویس اسنپ‌پی موقتاً با محدودیت درخواست مواجه است.',
+            status_code=429,
+        )
 
     def check_eligibility(self, amount_toman):
         """Query SnappPay eligibility and dynamic title/description for an amount in toman."""
@@ -266,7 +369,7 @@ class SnappPayService:
             if self.payment_method_types:
                 params['paymentMethodTypes'] = ','.join(self.payment_method_types)
 
-            result = self._request('GET', self.ELIGIBLE_URL, params=params)
+            result = self._request('GET', self.ELIGIBLE_URL, params=params, retry_rate_limit=False)
             if result.get('eligible') is not True:
                 return empty_result
 
@@ -643,67 +746,79 @@ class SnappPayService:
         if not payment_token or not expected_transaction_id:
             raise SnappPayTerminalError('اطلاعات توکن یا شناسه تراکنش اسنپ‌پی ناقص است.')
 
-        status_data = self.get_status(payment_token)
-        state = self._validate_status_payload(
-            status_data,
-            expected_transaction_id,
-            expected_amount_toman,
-        )
-
-        if state == 'SETTLE':
-            return str(expected_transaction_id)
-
-        if state == 'VERIFY':
-            return self._run_settle_management(
-                payment_token,
-                expected_transaction_id,
-                expected_amount_toman,
-            )
-
-        if state in self.TERMINAL_STATES:
-            raise SnappPayTerminalError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.')
-
-        if state != 'PENDING':
-            raise SnappPayError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.')
-
-        # Section 11: Verify management (30s timeout; on error/timeout check status)
+        prev_scoped = self._use_scoped_token
+        self._use_scoped_token = True
+        self._scoped_access_token = None
         try:
-            verification = self.verify(payment_token)
-            verified_tx = str(verification.get('transactionId') or '')
-            if verified_tx and verified_tx != str(expected_transaction_id):
-                raise SnappPayTerminalError('شناسه تراکنش تأیید اسنپ‌پی مطابقت ندارد.')
-            return self._run_settle_management(
-                payment_token,
-                expected_transaction_id,
-                expected_amount_toman,
-            )
-        except SnappPayError as verify_exc:
-            if (verify_exc.error_code == 1053 or verify_exc.status_code == 429) and self.ONGOING_RETRY_DELAY > 0:
-                time.sleep(self.ONGOING_RETRY_DELAY)
-            recovered_status = self.get_status(payment_token)
-            recovered_state = self._validate_status_payload(
-                recovered_status,
-                expected_transaction_id,
-                expected_amount_toman,
-            )
-            if recovered_state == 'SETTLE':
+            try:
+                status_data = self.get_status(payment_token)
+                state = self._validate_status_payload(
+                    status_data,
+                    expected_transaction_id,
+                    expected_amount_toman,
+                )
+            except SnappPayRateLimitError:
+                # If /status is rate-limited (429) even after retries, proceed directly
+                # with Section 11 Verify -> Settle as documented by SnappPay.
+                state = 'PENDING'
+
+            if state == 'SETTLE':
                 return str(expected_transaction_id)
-            if recovered_state == 'VERIFY':
+
+            if state == 'VERIFY':
                 return self._run_settle_management(
                     payment_token,
                     expected_transaction_id,
                     expected_amount_toman,
                 )
-            if recovered_state in self.TERMINAL_STATES:
-                raise SnappPayTerminalError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.') from verify_exc
-            if recovered_state == 'PENDING':
+
+            if state in self.TERMINAL_STATES:
+                raise SnappPayTerminalError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.')
+
+            if state != 'PENDING':
+                raise SnappPayError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.')
+
+            # Section 11: Verify management (30s timeout; on error/timeout check status)
+            try:
                 verification = self.verify(payment_token)
                 verified_tx = str(verification.get('transactionId') or '')
                 if verified_tx and verified_tx != str(expected_transaction_id):
-                    raise SnappPayTerminalError('شناسه تراکنش تأیید مجدد اسنپ‌پی مطابقت ندارد.')
+                    raise SnappPayTerminalError('شناسه تراکنش تأیید اسنپ‌پی مطابقت ندارد.')
                 return self._run_settle_management(
                     payment_token,
                     expected_transaction_id,
                     expected_amount_toman,
                 )
-            raise verify_exc
+            except SnappPayError as verify_exc:
+                if (verify_exc.error_code == 1053 or verify_exc.status_code == 429) and self.ONGOING_RETRY_DELAY > 0:
+                    time.sleep(self.ONGOING_RETRY_DELAY)
+                recovered_status = self.get_status(payment_token)
+                recovered_state = self._validate_status_payload(
+                    recovered_status,
+                    expected_transaction_id,
+                    expected_amount_toman,
+                )
+                if recovered_state == 'SETTLE':
+                    return str(expected_transaction_id)
+                if recovered_state == 'VERIFY':
+                    return self._run_settle_management(
+                        payment_token,
+                        expected_transaction_id,
+                        expected_amount_toman,
+                    )
+                if recovered_state in self.TERMINAL_STATES:
+                    raise SnappPayTerminalError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.') from verify_exc
+                if recovered_state == 'PENDING':
+                    verification = self.verify(payment_token)
+                    verified_tx = str(verification.get('transactionId') or '')
+                    if verified_tx and verified_tx != str(expected_transaction_id):
+                        raise SnappPayTerminalError('شناسه تراکنش تأیید مجدد اسنپ‌پی مطابقت ندارد.')
+                    return self._run_settle_management(
+                        payment_token,
+                        expected_transaction_id,
+                        expected_amount_toman,
+                    )
+                raise verify_exc
+        finally:
+            self._use_scoped_token = prev_scoped
+            self._scoped_access_token = None
