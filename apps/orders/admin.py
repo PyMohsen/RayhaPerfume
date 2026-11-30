@@ -10,6 +10,12 @@ from django.utils.html import format_html
 
 from .models import Order, OrderItem, CouponCode, PaymentSession, DirectPayment
 from .snapppay import SnappPayError, SnappPayService
+from .torobpay import TorobPayError, TorobPayService
+from .views import (
+    reconcile_pending_direct_payment,
+    reconcile_pending_payment_session,
+    restore_order_inventory_and_coupon,
+)
 from .eitaayar import (
     notify_admin_new_order,
     notify_admin_order_cancelled,
@@ -107,21 +113,35 @@ class OrderAdmin(admin.ModelAdmin):
             or not obj.snapppay_payment_token
         ):
             return '-'
+        status_url = reverse('admin:orders_order_snapppay_status', args=[obj.pk])
         if obj.status in (Order.Status.CANCELLED, Order.Status.REFUNDED):
-            return 'سفارش لغو یا مرجوع شده است.'
+            return format_html(
+                '<div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">'
+                '<span>سفارش لغو یا مرجوع شده است.</span>'
+                '<a class="button" href="{}">استعلام وضعیت در اسنپ‌پی (Get Status)</a>'
+                '</div>',
+                status_url,
+            )
         update_url = reverse('admin:orders_order_snapppay_update', args=[obj.pk])
         cancel_url = reverse('admin:orders_order_snapppay_cancel', args=[obj.pk])
         return format_html(
             '<div style="display:flex; gap:10px; flex-wrap:wrap;">'
+            '<a class="button" href="{}">استعلام وضعیت در اسنپ‌پی (Get Status)</a>'
             '<a class="button" href="{}">ویرایش مبلغ / اقلام در اسنپ‌پی (Update)</a>'
             '<a class="button" style="background:#dc2626; color:#fff;" href="{}">لغو تراکنش در اسنپ‌پی (Cancel)</a>'
             '</div>',
+            status_url,
             update_url,
             cancel_url,
         )
 
     def get_urls(self):
         custom_urls = [
+            path(
+                '<path:object_id>/snapppay-status/',
+                self.admin_site.admin_view(self.snapppay_status_view),
+                name='orders_order_snapppay_status',
+            ),
             path(
                 '<path:object_id>/snapppay-cancel/',
                 self.admin_site.admin_view(self.snapppay_cancel_view),
@@ -134,6 +154,30 @@ class OrderAdmin(admin.ModelAdmin):
             ),
         ]
         return custom_urls + super().get_urls()
+
+    def snapppay_status_view(self, request, object_id):
+        order, err_redirect = self._get_snapppay_order_or_redirect(request, object_id)
+        if err_redirect:
+            return err_redirect
+        change_url = reverse('admin:orders_order_change', args=[order.pk])
+        try:
+            status_data = SnappPayService().get_status(order.snapppay_payment_token)
+            state = status_data.get('status', '-')
+            amount_rial = status_data.get('amount')
+            tx_id = status_data.get('transactionId', '-')
+            amount_text = f'{int(amount_rial) // 10:,} تومان' if amount_rial is not None else '-'
+            self.message_user(
+                request,
+                f'وضعیت اسنپ‌پی سفارش {order.order_number}: {state} | مبلغ: {amount_text} | شناسه: {tx_id}',
+                level=messages.INFO,
+            )
+        except (SnappPayError, TypeError, ValueError) as exc:
+            self.message_user(
+                request,
+                f'خطا در استعلام وضعیت اسنپ‌پی: {exc}',
+                level=messages.ERROR,
+            )
+        return redirect(change_url)
 
     def _get_snapppay_order_or_redirect(self, request, object_id):
         order = self.get_object(request, unquote(object_id))
@@ -175,18 +219,7 @@ class OrderAdmin(admin.ModelAdmin):
                 with transaction.atomic():
                     locked_order = Order.objects.select_for_update().get(pk=order.pk)
                     if locked_order.status not in (Order.Status.CANCELLED, Order.Status.REFUNDED):
-                        for item in locked_order.items.select_related('variant').all():
-                            if item.variant_id:
-                                variant = item.variant.__class__.objects.select_for_update().get(
-                                    pk=item.variant_id
-                                )
-                                variant.stock += item.quantity
-                                variant.save(update_fields=['stock'])
-                        if locked_order.coupon_id:
-                            type(locked_order.coupon).objects.filter(
-                                pk=locked_order.coupon_id,
-                                used_count__gt=0,
-                            ).update(used_count=F('used_count') - 1)
+                        restore_order_inventory_and_coupon(locked_order)
                         locked_order.status = Order.Status.CANCELLED
                         locked_order.save(update_fields=['status', 'updated_at'])
                         transaction.on_commit(lambda o_id=locked_order.id: notify_admin_order_cancelled(o_id))
@@ -295,34 +328,42 @@ class OrderAdmin(admin.ModelAdmin):
                     mobile=customer_mobile,
                 )
 
-                with transaction.atomic():
-                    locked_order = Order.objects.select_for_update().get(pk=order.pk)
-                    for item in locked_order.items.select_related('variant').all():
-                        new_qty = submitted_quantities.get(item.pk, item.quantity)
-                        delta = item.quantity - new_qty
-                        if delta > 0 and item.variant_id:
-                            variant = item.variant.__class__.objects.select_for_update().get(pk=item.variant_id)
-                            variant.stock += delta
-                            variant.save(update_fields=['stock'])
-                        if new_qty == 0:
-                            item.delete()
-                        elif new_qty != item.quantity:
-                            item.quantity = new_qty
-                            item.save(update_fields=['quantity'])
+                try:
+                    with transaction.atomic():
+                        locked_order = Order.objects.select_for_update().get(pk=order.pk)
+                        for item in locked_order.items.select_related('variant').all():
+                            new_qty = submitted_quantities.get(item.pk, item.quantity)
+                            delta = item.quantity - new_qty
+                            if delta > 0 and item.variant_id:
+                                variant = item.variant.__class__.objects.select_for_update().get(pk=item.variant_id)
+                                variant.stock += delta
+                                variant.save(update_fields=['stock'])
+                            if new_qty == 0:
+                                item.delete()
+                            elif new_qty != item.quantity:
+                                item.quantity = new_qty
+                                item.save(update_fields=['quantity'])
 
-                    locked_order.total_price = new_total_price
-                    locked_order.discount_amount = new_item_discount
-                    locked_order.coupon_discount = coupon_discount
-                    locked_order.shipping_cost = shipping_cost
-                    locked_order.final_price = new_final_price
-                    locked_order.save(update_fields=[
-                        'total_price',
-                        'discount_amount',
-                        'coupon_discount',
-                        'shipping_cost',
-                        'final_price',
-                        'updated_at',
-                    ])
+                        locked_order.total_price = new_total_price
+                        locked_order.discount_amount = new_item_discount
+                        locked_order.coupon_discount = coupon_discount
+                        locked_order.shipping_cost = shipping_cost
+                        locked_order.final_price = new_final_price
+                        locked_order.save(update_fields=[
+                            'total_price',
+                            'discount_amount',
+                            'coupon_discount',
+                            'shipping_cost',
+                            'final_price',
+                            'updated_at',
+                        ])
+                except DatabaseError as db_err:
+                    self.message_user(
+                        request,
+                        f'ویرایش در اسنپ‌پی انجام شد اما ذخیره تغییرات در دیتابیس با خطا مواجه شد: {db_err}',
+                        level=messages.ERROR,
+                    )
+                    return redirect(change_url)
 
                 self.message_user(
                     request,
@@ -389,7 +430,61 @@ class OrderAdmin(admin.ModelAdmin):
                 old_tracking = old_order.get('tracking_code')
                 old_status = old_order.get('status')
 
-        super().save_model(request, obj, form, change)
+        terminal_statuses = (Order.Status.CANCELLED, Order.Status.REFUNDED)
+        transitioning_to_cancelled_or_refunded = bool(
+            change
+            and 'status' in form.changed_data
+            and old_status is not None
+            and old_status not in terminal_statuses
+            and obj.status in terminal_statuses
+        )
+        gateway_cancelled = False
+
+        if transitioning_to_cancelled_or_refunded:
+            if obj.payment_method == Order.PaymentMethod.SNAPPPAY and obj.snapppay_payment_token:
+                try:
+                    SnappPayService().cancel_transaction(obj.snapppay_payment_token)
+                    gateway_cancelled = True
+                except SnappPayError as exc:
+                    obj.status = old_status
+                    transitioning_to_cancelled_or_refunded = False
+                    self.message_user(
+                        request,
+                        f'لغو تراکنش در اسنپ‌پی تأیید نشد؛ وضعیت سفارش تغییر نکرد: {exc}',
+                        level=messages.ERROR,
+                    )
+            elif obj.payment_method == Order.PaymentMethod.TOROBPAY and obj.torob_payment_token:
+                try:
+                    TorobPayService().cancel_transaction(obj.torob_payment_token)
+                    gateway_cancelled = True
+                except TorobPayError as exc:
+                    obj.status = old_status
+                    transitioning_to_cancelled_or_refunded = False
+                    self.message_user(
+                        request,
+                        f'لغو تراکنش در ترب‌پی تأیید نشد؛ وضعیت سفارش تغییر نکرد: {exc}',
+                        level=messages.ERROR,
+                    )
+
+        if transitioning_to_cancelled_or_refunded:
+            with transaction.atomic():
+                super().save_model(request, obj, form, change)
+                locked_order = Order.objects.select_for_update().get(pk=obj.pk)
+                restore_order_inventory_and_coupon(locked_order)
+            if gateway_cancelled:
+                self.message_user(
+                    request,
+                    f'تراکنش سفارش {obj.order_number} در درگاه لغو و موجودی اقلام بازگردانده شد.',
+                    level=messages.SUCCESS,
+                )
+            else:
+                self.message_user(
+                    request,
+                    f'وضعیت سفارش {obj.order_number} ثبت شد و موجودی اقلام به انبار بازگشت.',
+                    level=messages.INFO,
+                )
+        else:
+            super().save_model(request, obj, form, change)
 
         if change:
             # اگر کد رهگیری پستی اضافه یا ویرایش شد
@@ -397,7 +492,12 @@ class OrderAdmin(admin.ModelAdmin):
                 notify_admin_tracking_code_updated(obj.id)
             # اگر وضعیت سفارش توسط ادمین تغییر کرد
             elif 'status' in form.changed_data and obj.status != old_status:
-                notify_admin_order_status_changed(obj.id, old_status or '', obj.status)
+                if obj.status == Order.Status.CANCELLED:
+                    transaction.on_commit(lambda o_id=obj.id: notify_admin_order_cancelled(o_id))
+                else:
+                    transaction.on_commit(
+                        lambda o_id=obj.id, old_s=old_status or '', new_s=obj.status: notify_admin_order_status_changed(o_id, old_s, new_s)
+                    )
 
 
 @admin.register(CouponCode)
@@ -424,8 +524,98 @@ class PaymentSessionAdmin(admin.ModelAdmin):
         'total_price', 'discount_amount', 'coupon_discount', 'shipping_cost',
         'final_price', 'coupon', 'note', 'payment_token', 'torob_payment_token',
         'snapppay_payment_token', 'snapppay_transaction_id',
-        'status', 'order', 'created_at', 'updated_at'
+        'status', 'order', 'gateway_admin_actions', 'created_at', 'updated_at'
     )
+    actions = ['recheck_gateway_status']
+
+    @admin.display(description='عملیات استعلام وضعیت درگاه')
+    def gateway_admin_actions(self, obj):
+        if not obj or not obj.pk:
+            return '-'
+        if obj.status != PaymentSession.Status.PENDING:
+            return 'این جلسه پرداخت در وضعیت در انتظار نیست.'
+        has_token = (
+            (obj.payment_method == Order.PaymentMethod.SNAPPPAY and obj.snapppay_payment_token)
+            or (obj.payment_method == Order.PaymentMethod.TOROBPAY and obj.torob_payment_token)
+        )
+        if not has_token:
+            return 'توکن قابل استعلام برای این روش پرداخت ثبت نشده است.'
+        recheck_url = reverse('admin:orders_paymentsession_recheck', args=[obj.pk])
+        return format_html(
+            '<a class="button" href="{}">استعلام وضعیت و تکمیل خودکار از درگاه (Get Status)</a>',
+            recheck_url,
+        )
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                '<path:object_id>/recheck-status/',
+                self.admin_site.admin_view(self.recheck_status_view),
+                name='orders_paymentsession_recheck',
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def recheck_status_view(self, request, object_id):
+        ps = self.get_object(request, unquote(object_id))
+        if ps is None:
+            raise Http404('جلسه پرداخت یافت نشد.')
+        if not self.has_change_permission(request, ps):
+            raise PermissionDenied
+        change_url = reverse('admin:orders_paymentsession_change', args=[ps.pk])
+        if ps.status != PaymentSession.Status.PENDING:
+            self.message_user(request, 'این جلسه پرداخت در وضعیت در انتظار نیست.', level=messages.INFO)
+            return redirect(change_url)
+
+        outcome, order, msg = reconcile_pending_payment_session(
+            ps,
+            allow_pending_verify=True,
+            expire_after_minutes=None,
+        )
+        if outcome == 'completed' and order:
+            self.message_user(
+                request,
+                f'پرداخت تأیید و سفارش {order.order_number} با موفقیت ثبت شد.',
+                level=messages.SUCCESS,
+            )
+        elif outcome == 'failed':
+            self.message_user(request, f'تراکنش ناموفق/لغوشده تشخیص داده شد: {msg}', level=messages.WARNING)
+        else:
+            self.message_user(request, f'وضعیت همچنان در انتظار است: {msg}', level=messages.INFO)
+        return redirect(change_url)
+
+    @admin.action(description='استعلام و بررسی مجدد وضعیت از درگاه (اسنپ‌پی / ترب‌پی)')
+    def recheck_gateway_status(self, request, queryset):
+        completed_count = 0
+        pending_count = 0
+        failed_count = 0
+        for ps in queryset:
+            if ps.status != PaymentSession.Status.PENDING:
+                continue
+            has_token = (
+                (ps.payment_method == Order.PaymentMethod.SNAPPPAY and ps.snapppay_payment_token)
+                or (ps.payment_method == Order.PaymentMethod.TOROBPAY and ps.torob_payment_token)
+            )
+            if not has_token:
+                continue
+            outcome, order, msg = reconcile_pending_payment_session(
+                ps,
+                allow_pending_verify=True,
+                expire_after_minutes=None,
+            )
+            if outcome == 'completed' and order:
+                completed_count += 1
+            elif outcome == 'failed':
+                failed_count += 1
+                self.message_user(request, f'{ps.session_key}: {msg}', level=messages.WARNING)
+            else:
+                pending_count += 1
+                self.message_user(request, f'{ps.session_key}: {msg}', level=messages.INFO)
+
+        if completed_count:
+            self.message_user(request, f'{completed_count} سفارش با موفقیت تأیید و ثبت شد.', level=messages.SUCCESS)
+        elif not (failed_count or pending_count):
+            self.message_user(request, 'جلسه پرداخت در انتظار قابل استعلامی در موارد انتخابی یافت نشد.', level=messages.INFO)
 
     def has_add_permission(self, request):
         return False
@@ -502,9 +692,17 @@ class DirectPaymentAdmin(admin.ModelAdmin):
         failed_count = 0
         for payment in queryset:
             if payment.payment_method == 'torobpay' and payment.torob_payment_token:
-                if payment.status == DirectPayment.Status.COMPLETED:
+                if payment.status in (DirectPayment.Status.COMPLETED, DirectPayment.Status.CANCELLED):
                     continue
-                success, msg = verify_and_settle_direct_payment(payment)
+                if payment.status == DirectPayment.Status.PENDING:
+                    outcome, _, msg = reconcile_pending_direct_payment(
+                        payment,
+                        allow_pending_verify=True,
+                        expire_after_minutes=None,
+                    )
+                    success = outcome == 'completed'
+                else:
+                    success, msg = verify_and_settle_direct_payment(payment)
                 if success:
                     success_count += 1
                 else:
@@ -586,15 +784,18 @@ class DirectPaymentAdmin(admin.ModelAdmin):
 
     @admin.action(description='استعلام و بررسی مجدد وضعیت از اسنپ‌پی')
     def recheck_snapppay_status(self, request, queryset):
-        from .views import verify_and_settle_snapppay_direct_payment
         success_count = 0
         failed_count = 0
         for payment in queryset:
             if payment.payment_method == Order.PaymentMethod.SNAPPPAY and payment.snapppay_payment_token:
                 if payment.status != DirectPayment.Status.PENDING:
                     continue
-                success, msg = verify_and_settle_snapppay_direct_payment(payment)
-                if success:
+                outcome, _, msg = reconcile_pending_direct_payment(
+                    payment,
+                    allow_pending_verify=True,
+                    expire_after_minutes=None,
+                )
+                if outcome == 'completed':
                     success_count += 1
                 else:
                     failed_count += 1

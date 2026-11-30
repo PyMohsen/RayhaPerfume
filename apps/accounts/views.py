@@ -272,9 +272,64 @@ def address_delete_view(request, pk):
 
 @login_required
 def order_history_view(request):
-    """تاریخچه سفارشات کاربر"""
+    """تاریخچه سفارشات کاربر به همراه بررسی خودکار جلسات پرداخت معلق"""
+    from datetime import timedelta
+    from django.core.cache import cache
+    from django.db.models import Q
+    from django.utils import timezone
+    from apps.orders.models import Order, PaymentSession
+    from apps.orders.views import reconcile_pending_payment_session
+
+    now = timezone.now()
+    pending_candidates = list(
+        PaymentSession.objects.filter(
+            user=request.user,
+            status=PaymentSession.Status.PENDING,
+            created_at__gte=now - timedelta(hours=24),
+        )
+        .filter(
+            Q(payment_method=Order.PaymentMethod.SNAPPPAY, snapppay_payment_token__gt='')
+            | Q(payment_method=Order.PaymentMethod.TOROBPAY, torob_payment_token__gt='')
+        )
+        .order_by('-created_at')[:5]
+    )
+
+    recovered_orders = []
+    for ps in pending_candidates:
+        if ps.created_at <= now - timedelta(seconds=60):
+            throttle_key = f'auto_status_chk:{ps.session_key}'
+            if cache.add(throttle_key, '1', timeout=30):
+                outcome, order, _ = reconcile_pending_payment_session(
+                    ps,
+                    allow_pending_verify=False,
+                    expire_after_minutes=60,
+                )
+                if outcome == 'completed' and order:
+                    recovered_orders.append(order.order_number)
+
+    if recovered_orders:
+        messages.success(
+            request,
+            f'پرداخت سفارش {", ".join(recovered_orders)} با موفقیت تأیید و ثبت شد.',
+        )
+
     orders = request.user.orders.all().order_by('-created_at')
-    return render(request, 'accounts/order_history.html', {'orders': orders})
+    pending_sessions = list(
+        PaymentSession.objects.filter(
+            user=request.user,
+            status=PaymentSession.Status.PENDING,
+            created_at__gte=now - timedelta(hours=24),
+        )
+        .filter(
+            Q(payment_method=Order.PaymentMethod.SNAPPPAY, snapppay_payment_token__gt='')
+            | Q(payment_method=Order.PaymentMethod.TOROBPAY, torob_payment_token__gt='')
+        )
+        .order_by('-created_at')[:5]
+    )
+    return render(request, 'accounts/order_history.html', {
+        'orders': orders,
+        'pending_sessions': pending_sessions,
+    })
 
 
 @require_POST

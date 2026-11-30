@@ -17,6 +17,14 @@ class TorobPayError(Exception):
     """Raised when TorobPay rejects a request or returns an invalid response."""
 
 
+class TorobPayTimeoutError(TorobPayError):
+    """Raised when a TorobPay request times out or fails to connect."""
+
+
+class TorobPayTerminalError(TorobPayError):
+    """Raised when TorobPay reports a definitive terminal failure or mismatch."""
+
+
 class TorobPayService:
     BASE_URL = 'https://cpg.torobpay.com'
     TOKEN_URL = '/api/online/v1/oauth/token'
@@ -90,7 +98,7 @@ class TorobPayService:
                 if attempt < max_attempts - 1:
                     time.sleep(1.5)
                     continue
-                raise TorobPayError('ارتباط با سرویس ترب‌پی به دلیل کندی شبکه برقرار نشد.') from exc
+                raise TorobPayTimeoutError('ارتباط با سرویس ترب‌پی به دلیل کندی شبکه برقرار نشد.') from exc
             except (requests.RequestException, ValueError) as exc:
                 logger.warning('TorobPay %s request failed: %s', path, exc)
                 raise TorobPayError('ارتباط با سرویس ترب‌پی برقرار نشد.') from exc
@@ -218,3 +226,24 @@ class TorobPayService:
 
     def cancel(self, payment_token):
         return self._request('POST', self.CANCEL_URL, payload={'paymentToken': payment_token})
+
+    def cancel_transaction(self, payment_token):
+        """Cancel a TorobPay transaction safely, checking status on failure/timeout."""
+        try:
+            self.cancel(payment_token)
+        except TorobPayError as cancel_error:
+            try:
+                provider_status = self.get_status(payment_token)
+            except TorobPayError:
+                raise cancel_error
+            state = str(provider_status.get('status') or '').upper()
+            if state in ('REVERT', 'CANCELED', 'CANCEL'):
+                return
+            if state == 'VERIFY':
+                self.settle(payment_token)
+                self.cancel(payment_token)
+                return
+            if state == 'SETTLE' and isinstance(cancel_error, TorobPayTimeoutError):
+                self.cancel(payment_token)
+                return
+            raise cancel_error

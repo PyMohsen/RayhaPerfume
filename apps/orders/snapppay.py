@@ -33,6 +33,10 @@ class SnappPayTimeoutError(SnappPayError):
     """Raised when a SnappPay request times out or experiences a transport failure."""
 
 
+class SnappPayTerminalError(SnappPayError):
+    """Raised when SnappPay reports a definitive terminal failure or payload mismatch."""
+
+
 def format_snapppay_mobile(phone_number):
     """Normalize an Iranian mobile number to SnappPay's +989XXXXXXXXX format."""
     if not phone_number:
@@ -83,6 +87,7 @@ class SnappPayService:
     VERIFY_TIMEOUT = (10, 30)
     ONGOING_RETRY_DELAY = 1.5
     DEFAULT_COMMISSION_TYPE = 100
+    TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
     _ERROR_MESSAGES = {
         1000: 'خطای موقت در ارتباط با سرور اسنپ‌پی رخ داده است.',
         1005: 'مقادیر ارسالی به اسنپ‌پی ناقص یا نامعتبر است.',
@@ -511,7 +516,7 @@ class SnappPayService:
         )
 
     def cancel_transaction(self, payment_token):
-        """Cancel a settled transaction, handling 1011 (verify->settle) and 1053 retry."""
+        """Cancel a transaction, handling PENDING (revert), 1011 (verify->settle), 1053, and timeouts."""
         try:
             self.cancel(payment_token)
         except SnappPayError as cancel_exc:
@@ -524,11 +529,18 @@ class SnappPayService:
             state = str(status_data.get('status') or '').upper()
             if state in ('CANCEL', 'CANCELED', 'REVERT'):
                 return
+            if state == 'PENDING':
+                self.revert(payment_token)
+                return
             if state == 'VERIFY':
                 self.settle(payment_token)
                 self.cancel(payment_token)
                 return
-            if state == 'SETTLE' and (cancel_exc.error_code == 1053 or cancel_exc.status_code == 429):
+            if state == 'SETTLE' and (
+                cancel_exc.error_code == 1053
+                or cancel_exc.status_code == 429
+                or isinstance(cancel_exc, SnappPayTimeoutError)
+            ):
                 self.cancel(payment_token)
                 return
             raise
@@ -561,6 +573,10 @@ class SnappPayService:
 
         if self.mock_enabled:
             data = self._get_mock_tx(payment_token)
+            if str(data.get('status') or '').upper() in ('CANCEL', 'CANCELED', 'REVERT'):
+                raise SnappPayError('تراکنش لغو شده قابل ویرایش نیست.', error_code=1011)
+            if amount_rial >= int(data.get('amount') or 0):
+                raise SnappPayError('مبلغ جدید سفارش در اسنپ‌پی باید کمتر از مبلغ قبلی باشد.', error_code=1042)
             data['amount'] = amount_rial
             data['cart_list'] = cart_list
             data['mobile'] = formatted_mobile
@@ -584,7 +600,7 @@ class SnappPayService:
             amount_matches = False
         tx_id = str(status_data.get('transactionId') or '')
         if not amount_matches or tx_id != str(expected_transaction_id):
-            raise SnappPayError('مبلغ یا شناسه تراکنش در وضعیت اسنپ‌پی مطابقت ندارد.')
+            raise SnappPayTerminalError('مبلغ یا شناسه تراکنش در وضعیت اسنپ‌پی مطابقت ندارد.')
         return str(status_data.get('status') or '').upper()
 
     def _run_settle_management(self, payment_token, expected_transaction_id, expected_amount_toman):
@@ -593,7 +609,7 @@ class SnappPayService:
             settlement = self.settle(payment_token)
             settled_tx = str(settlement.get('transactionId') or '')
             if settled_tx and settled_tx != str(expected_transaction_id):
-                raise SnappPayError('شناسه تراکنش تسویه اسنپ‌پی با سفارش مطابقت ندارد.')
+                raise SnappPayTerminalError('شناسه تراکنش تسویه اسنپ‌پی با سفارش مطابقت ندارد.')
             return str(expected_transaction_id)
         except SnappPayError as settle_exc:
             if (settle_exc.error_code == 1053 or settle_exc.status_code == 429) and self.ONGOING_RETRY_DELAY > 0:
@@ -610,8 +626,10 @@ class SnappPayService:
                 settlement = self.settle(payment_token)
                 settled_tx = str(settlement.get('transactionId') or '')
                 if settled_tx and settled_tx != str(expected_transaction_id):
-                    raise SnappPayError('شناسه تراکنش تسویه مجدد اسنپ‌پی مطابقت ندارد.')
+                    raise SnappPayTerminalError('شناسه تراکنش تسویه مجدد اسنپ‌پی مطابقت ندارد.')
                 return str(expected_transaction_id)
+            if state in self.TERMINAL_STATES:
+                raise SnappPayTerminalError('تراکنش اسنپ‌پی لغو یا برگشت خورده است.') from settle_exc
             raise settle_exc
 
     def verify_and_settle_transaction(
@@ -623,7 +641,7 @@ class SnappPayService:
     ):
         """Execute SnappPay Sections 11 & 12 Verify + Settle state machine safely."""
         if not payment_token or not expected_transaction_id:
-            raise SnappPayError('اطلاعات توکن یا شناسه تراکنش اسنپ‌پی ناقص است.')
+            raise SnappPayTerminalError('اطلاعات توکن یا شناسه تراکنش اسنپ‌پی ناقص است.')
 
         status_data = self.get_status(payment_token)
         state = self._validate_status_payload(
@@ -642,6 +660,9 @@ class SnappPayService:
                 expected_amount_toman,
             )
 
+        if state in self.TERMINAL_STATES:
+            raise SnappPayTerminalError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.')
+
         if state != 'PENDING':
             raise SnappPayError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.')
 
@@ -650,7 +671,7 @@ class SnappPayService:
             verification = self.verify(payment_token)
             verified_tx = str(verification.get('transactionId') or '')
             if verified_tx and verified_tx != str(expected_transaction_id):
-                raise SnappPayError('شناسه تراکنش تأیید اسنپ‌پی مطابقت ندارد.')
+                raise SnappPayTerminalError('شناسه تراکنش تأیید اسنپ‌پی مطابقت ندارد.')
             return self._run_settle_management(
                 payment_token,
                 expected_transaction_id,
@@ -673,11 +694,13 @@ class SnappPayService:
                     expected_transaction_id,
                     expected_amount_toman,
                 )
+            if recovered_state in self.TERMINAL_STATES:
+                raise SnappPayTerminalError('تراکنش در وضعیت قابل تأیید اسنپ‌پی نیست.') from verify_exc
             if recovered_state == 'PENDING':
                 verification = self.verify(payment_token)
                 verified_tx = str(verification.get('transactionId') or '')
                 if verified_tx and verified_tx != str(expected_transaction_id):
-                    raise SnappPayError('شناسه تراکنش تأیید مجدد اسنپ‌پی مطابقت ندارد.')
+                    raise SnappPayTerminalError('شناسه تراکنش تأیید مجدد اسنپ‌پی مطابقت ندارد.')
                 return self._run_settle_management(
                     payment_token,
                     expected_transaction_id,

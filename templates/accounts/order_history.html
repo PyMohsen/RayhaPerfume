@@ -10,6 +10,36 @@
             {% endwith %}
         </aside>
         <div class="profile-content">
+            {% if pending_sessions %}
+            <h2 class="page-title">پرداخت‌های در انتظار تأیید</h2>
+            <div class="orders-list" style="margin-bottom: 2rem;">
+                {% for ps in pending_sessions %}
+                <div class="order-card">
+                    <div class="order-header">
+                        <span class="order-number">{{ ps.session_key }}</span>
+                        <span class="order-status status-pending">در انتظار بررسی وضعیت</span>
+                    </div>
+                    <div class="order-body">
+                        <p>درگاه: {{ ps.get_payment_method_display }}</p>
+                        <p>مبلغ: <strong>{{ ps.final_price|price_format }} تومان</strong></p>
+                        <p>تاریخ: {{ ps.created_at|date:"Y/m/d H:i" }}</p>
+                    </div>
+                    {% if ps.payment_method == 'snapppay' %}
+                    <form method="POST" action="{% url 'orders:snapppay_retry' order_number=ps.session_key %}">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm btn-primary">استعلام وضعیت و ثبت نهایی سفارش</button>
+                    </form>
+                    {% elif ps.payment_method == 'torobpay' %}
+                    <form method="POST" action="{% url 'orders:torobpay_retry' order_number=ps.session_key %}">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm btn-primary">استعلام وضعیت و ثبت نهایی سفارش</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
             <h2 class="page-title">سفارشات من</h2>
             {% if orders %}
             <div class="orders-list">
@@ -28,7 +58,7 @@
                 </div>
                 {% endfor %}
             </div>
-            {% else %}
+            {% elif not pending_sessions %}
             <div class="empty-state">
                 <p>هنوز سفارشی ثبت نکرده‌اید.</p>
                 <a href="{% url 'products:list' %}" class="btn btn-primary">مشاهده محصولات</a>

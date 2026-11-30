@@ -1,3 +1,4 @@
+from datetime import timedelta
 import logging
 import time
 
@@ -24,8 +25,8 @@ from apps.products.models import PerfumeVariant
 from .models import Order, OrderItem, CouponCode, PaymentSession, DirectPayment
 from .forms import OrderReturnForm, DirectPaymentForm
 from .sep import SepPaymentService
-from .snapppay import SnappPayError, SnappPayService, SnappPayTimeoutError
-from .torobpay import TorobPayError, TorobPayService
+from .snapppay import SnappPayError, SnappPayService, SnappPayTerminalError, SnappPayTimeoutError
+from .torobpay import TorobPayError, TorobPayService, TorobPayTerminalError, TorobPayTimeoutError
 from .postex import PostexTrackingService
 from .eitaayar import (
     notify_admin_new_order,
@@ -37,6 +38,26 @@ from .eitaayar import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+GATEWAY_TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
+
+
+def restore_order_inventory_and_coupon(locked_order):
+    """Restore variant stock and coupon usage count for a cancelled/refunded order."""
+    for item in locked_order.items.select_related('variant').all():
+        if item.variant_id:
+            variant = item.variant.__class__.objects.select_for_update().get(
+                pk=item.variant_id,
+            )
+            variant.stock += item.quantity
+            variant.save(update_fields=['stock'])
+
+    if locked_order.coupon_id:
+        type(locked_order.coupon).objects.filter(
+            pk=locked_order.coupon_id,
+            used_count__gt=0,
+        ).update(used_count=F('used_count') - 1)
 
 
 def _allocate_snapppay_tx_id(*, is_direct=False):
@@ -154,11 +175,14 @@ def _verify_and_create_snapppay_order(payment_session):
             if variant_id:
                 variant = PerfumeVariant.objects.filter(pk=variant_id).first()
                 if not variant or variant.stock < qty:
+                    reverted = False
                     try:
                         service.revert(refreshed.snapppay_payment_token)
+                        reverted = True
                     except SnappPayError:
                         pass
-                    raise SnappPayError('موجودی کالای انتخابی به اتمام رسیده است؛ وجه به حساب شما بازگردانده می‌شود.')
+                    err_cls = SnappPayTerminalError if reverted else SnappPayError
+                    raise err_cls('موجودی کالای انتخابی به اتمام رسیده است؛ وجه به حساب شما بازگردانده می‌شود.')
 
         tx_id = service.verify_and_settle_transaction(
             payment_token=refreshed.snapppay_payment_token,
@@ -170,7 +194,7 @@ def _verify_and_create_snapppay_order(payment_session):
             Order.objects.filter(snapppay_transaction_id=tx_id).exists()
             or DirectPayment.objects.filter(snapppay_transaction_id=tx_id).exists()
         ):
-            raise SnappPayError('این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.')
+            raise SnappPayTerminalError('این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.')
 
         return _finalize_session_to_order(
             refreshed,
@@ -189,65 +213,188 @@ def _verify_and_create_snapppay_order(payment_session):
 
 def _verify_and_create_torobpay_order(payment_session):
     """Confirm the provider's current state, settle if needed, and create order once."""
-    service = TorobPayService()
+    if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
+        return payment_session.order
 
-    def settled_transaction(status):
-        try:
-            amount_matches = int(status.get('amount')) == int(payment_session.final_price) * 10
-        except (TypeError, ValueError):
-            amount_matches = False
-        transaction_id = str(status.get('transactionId') or '')
-        if status.get('status') != 'SETTLE' or not amount_matches or not transaction_id:
-            raise TorobPayError('وضعیت نهایی یا مبلغ سفارش در ترب‌پی تأیید نشد.')
-        return transaction_id
+    lock_key = f'torobpay_verify_lock:{payment_session.session_key}'
+    lock_acquired = cache.add(lock_key, '1', timeout=45)
+    if not lock_acquired:
+        for _ in range(6):
+            time.sleep(0.5)
+            refreshed = PaymentSession.objects.select_related('order').filter(pk=payment_session.pk).first()
+            if refreshed and refreshed.status == PaymentSession.Status.COMPLETED and refreshed.order:
+                return refreshed.order
+        raise TorobPayTimeoutError('تراکنش ترب‌پی در حال تأیید است؛ لطفاً چند لحظه بعد دوباره بررسی کنید.')
 
     try:
-        status = service.get_status(payment_session.torob_payment_token)
-        try:
-            status_amount_matches = int(status.get('amount')) == int(payment_session.final_price) * 10
-        except (TypeError, ValueError):
-            status_amount_matches = False
-        if not status_amount_matches:
-            raise TorobPayError('مبلغ سفارش با وضعیت ترب‌پی مطابقت ندارد.')
+        refreshed = PaymentSession.objects.select_related('order').get(pk=payment_session.pk)
+        if refreshed.status == PaymentSession.Status.COMPLETED and refreshed.order:
+            return refreshed.order
 
-        state = status.get('status')
-        if state == 'SETTLE':
-            transaction_id = settled_transaction(status)
-        elif state == 'PENDING':
-            verification = service.verify(payment_session.torob_payment_token)
-            verified_transaction_id = str(verification.get('transactionId') or '')
-            if not verified_transaction_id:
-                raise TorobPayError('پاسخ تأیید ترب‌پی شناسه تراکنش ندارد.')
-            settlement = service.settle(payment_session.torob_payment_token)
-            transaction_id = str(settlement.get('transactionId') or '')
-            if transaction_id != verified_transaction_id:
-                raise TorobPayError('شناسه تراکنش در تأیید و تسویه ترب‌پی یکسان نیست.')
-        elif state == 'VERIFY':
-            settlement = service.settle(payment_session.torob_payment_token)
-            transaction_id = str(settlement.get('transactionId') or '')
-            if not transaction_id:
-                raise TorobPayError('پاسخ تسویه ترب‌پی شناسه تراکنش ندارد.')
-        else:
-            raise TorobPayError('سفارش در وضعیت قابل تأیید ترب‌پی نیست.')
-    except TorobPayError as payment_error:
-        # Recover from a timeout or a previously processed callback if settlement
-        # completed at TorobPay but the merchant did not receive its response.
-        settled_status = service.get_status(payment_session.torob_payment_token)
-        try:
-            transaction_id = settled_transaction(settled_status)
-        except TorobPayError:
-            raise payment_error
+        service = TorobPayService()
 
-    return _finalize_session_to_order(
-        payment_session,
-        order_fields={
-            'payment_method': Order.PaymentMethod.TOROBPAY,
-            'torob_payment_token': payment_session.torob_payment_token,
-            'torob_transaction_id': transaction_id,
-            'ref_id': transaction_id,
-        },
-        stock_error_cls=TorobPayError,
+        def settled_transaction(status):
+            try:
+                amount_matches = int(status.get('amount')) == int(refreshed.final_price) * 10
+            except (TypeError, ValueError):
+                amount_matches = False
+            transaction_id = str(status.get('transactionId') or '')
+            if str(status.get('status') or '').upper() != 'SETTLE' or not amount_matches or not transaction_id:
+                raise TorobPayError('وضعیت نهایی یا مبلغ سفارش در ترب‌پی تأیید نشد.')
+            return transaction_id
+
+        try:
+            status = service.get_status(refreshed.torob_payment_token)
+            try:
+                status_amount_matches = int(status.get('amount')) == int(refreshed.final_price) * 10
+            except (TypeError, ValueError):
+                status_amount_matches = False
+            if not status_amount_matches:
+                raise TorobPayTerminalError('مبلغ سفارش با وضعیت ترب‌پی مطابقت ندارد.')
+
+            state = str(status.get('status') or '').upper()
+            if state == 'SETTLE':
+                transaction_id = settled_transaction(status)
+            elif state == 'PENDING':
+                verification = service.verify(refreshed.torob_payment_token)
+                verified_transaction_id = str(verification.get('transactionId') or '')
+                if not verified_transaction_id:
+                    raise TorobPayError('پاسخ تأیید ترب‌پی شناسه تراکنش ندارد.')
+                settlement = service.settle(refreshed.torob_payment_token)
+                transaction_id = str(settlement.get('transactionId') or '')
+                if transaction_id != verified_transaction_id:
+                    raise TorobPayTerminalError('شناسه تراکنش در تأیید و تسویه ترب‌پی یکسان نیست.')
+            elif state == 'VERIFY':
+                settlement = service.settle(refreshed.torob_payment_token)
+                transaction_id = str(settlement.get('transactionId') or '')
+                if not transaction_id:
+                    raise TorobPayError('پاسخ تسویه ترب‌پی شناسه تراکنش ندارد.')
+            elif state in GATEWAY_TERMINAL_STATES:
+                raise TorobPayTerminalError('تراکنش ترب‌پی لغو یا برگشت خورده است.')
+            else:
+                raise TorobPayError('سفارش در وضعیت قابل تأیید ترب‌پی نیست.')
+        except TorobPayTerminalError:
+            raise
+        except TorobPayError as payment_error:
+            # Recover from a timeout or a previously processed callback if settlement
+            # completed at TorobPay but the merchant did not receive its response.
+            settled_status = service.get_status(refreshed.torob_payment_token)
+            try:
+                transaction_id = settled_transaction(settled_status)
+            except TorobPayError:
+                settled_state = str(settled_status.get('status') or '').upper()
+                if settled_state in GATEWAY_TERMINAL_STATES:
+                    raise TorobPayTerminalError('تراکنش ترب‌پی لغو یا برگشت خورده است.') from payment_error
+                raise payment_error
+
+        return _finalize_session_to_order(
+            refreshed,
+            order_fields={
+                'payment_method': Order.PaymentMethod.TOROBPAY,
+                'torob_payment_token': refreshed.torob_payment_token,
+                'torob_transaction_id': transaction_id,
+                'ref_id': transaction_id,
+            },
+            stock_error_cls=TorobPayError,
+        )
+    finally:
+        cache.delete(lock_key)
+
+
+def _mark_payment_session_failed(payment_session):
+    with transaction.atomic():
+        locked = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
+        if locked.status == PaymentSession.Status.PENDING:
+            locked.status = PaymentSession.Status.FAILED
+            locked.save(update_fields=['status', 'updated_at'])
+        return locked
+
+
+def _mark_direct_payment_failed(payment):
+    with transaction.atomic():
+        locked = DirectPayment.objects.select_for_update().get(pk=payment.pk)
+        if locked.status == DirectPayment.Status.PENDING:
+            locked.status = DirectPayment.Status.FAILED
+            locked.save(update_fields=['status', 'updated_at'])
+        return locked
+
+
+def reconcile_pending_payment_session(
+    payment_session,
+    *,
+    allow_pending_verify=True,
+    expire_after_minutes=60,
+):
+    """Query gateway status for a pending PaymentSession and verify/settle or fail it."""
+    if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
+        return 'completed', payment_session.order, 'سفارش قبلاً ثبت شده است.'
+    if payment_session.status == PaymentSession.Status.FAILED:
+        return 'failed', None, 'این پرداخت قبلاً ناموفق ثبت شده است.'
+
+    is_expired = (
+        expire_after_minutes is not None
+        and timezone.now() - payment_session.created_at >= timedelta(minutes=expire_after_minutes)
     )
+
+    if payment_session.payment_method == Order.PaymentMethod.SNAPPPAY and payment_session.snapppay_payment_token:
+        service = SnappPayService()
+        if service.mock_enabled and not allow_pending_verify:
+            try:
+                status_data = service.get_status(payment_session.snapppay_payment_token)
+            except SnappPayError as exc:
+                if is_expired:
+                    _mark_payment_session_failed(payment_session)
+                    return 'failed', None, str(exc)
+                return 'pending', None, str(exc)
+            state = str(status_data.get('status') or '').upper()
+            if state in GATEWAY_TERMINAL_STATES:
+                _mark_payment_session_failed(payment_session)
+                return 'failed', None, 'تراکنش در اسنپ‌پی لغو یا برگشت خورده است.'
+            if state == 'PENDING':
+                if is_expired:
+                    _mark_payment_session_failed(payment_session)
+                    return 'failed', None, 'مهلت پرداخت اسنپ‌پی به پایان رسیده است.'
+                return 'pending', None, 'پرداخت هنوز در شبیه‌ساز اسنپ‌پی تأیید نشده است.'
+
+        try:
+            order = _verify_and_create_snapppay_order(payment_session)
+            return 'completed', order, 'پرداخت اسنپ‌پی تأیید و سفارش ثبت شد.'
+        except SnappPayTerminalError as exc:
+            _mark_payment_session_failed(payment_session)
+            return 'failed', None, str(exc)
+        except SnappPayTimeoutError as exc:
+            return 'pending', None, str(exc)
+        except SnappPayError as exc:
+            if is_expired or exc.error_code in (1007, 1036):
+                _mark_payment_session_failed(payment_session)
+                return 'failed', None, str(exc)
+            return 'pending', None, str(exc)
+        except (DatabaseError, ValueError) as exc:
+            logger.exception('Could not finalize SnappPay session %s during reconciliation: %s', payment_session.session_key, exc)
+            return 'pending', None, 'پرداخت تأیید شده اما ثبت سفارش نیازمند بررسی است.'
+
+    if payment_session.payment_method == Order.PaymentMethod.TOROBPAY and payment_session.torob_payment_token:
+        try:
+            order = _verify_and_create_torobpay_order(payment_session)
+            return 'completed', order, 'پرداخت ترب‌پی تأیید و سفارش ثبت شد.'
+        except TorobPayTerminalError as exc:
+            _mark_payment_session_failed(payment_session)
+            return 'failed', None, str(exc)
+        except TorobPayTimeoutError as exc:
+            return 'pending', None, str(exc)
+        except TorobPayError as exc:
+            if is_expired:
+                _mark_payment_session_failed(payment_session)
+                return 'failed', None, str(exc)
+            return 'pending', None, str(exc)
+        except (DatabaseError, ValueError) as exc:
+            logger.exception('Could not finalize TorobPay session %s during reconciliation: %s', payment_session.session_key, exc)
+            return 'pending', None, 'پرداخت تأیید شده اما ثبت سفارش نیازمند بررسی است.'
+
+    if is_expired:
+        _mark_payment_session_failed(payment_session)
+        return 'failed', None, 'مهلت تکمیل این جلسه پرداخت به پایان رسیده است.'
+    return 'pending', None, 'اطلاعات توکن درگاه برای استعلام خودکار موجود نیست.'
 
 
 @login_required
@@ -479,6 +626,7 @@ def create_order_view(request):
         snapppay_transaction_id=snapppay_tx_id,
         status=PaymentSession.Status.PENDING,
     )
+    request.session.pop('pending_payment_session', None)
 
     callback_url = request.build_absolute_uri(
         reverse('orders:payment_callback')
@@ -677,22 +825,30 @@ def payment_callback_view(request):
             order = _verify_and_create_snapppay_order(payment_session)
         except SnappPayTimeoutError as exc:
             logger.warning('SnappPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            request.session['skip_auto_reconcile_once'] = True
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except SnappPayError as exc:
             logger.error('SnappPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
+            request.session.pop('pending_payment_session', None)
+            request.session.pop('skip_auto_reconcile_once', None)
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except (DatabaseError, ValueError) as exc:
             logger.exception('SnappPay order creation failed for session %s: %s', payment_session.session_key, exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            request.session['skip_auto_reconcile_once'] = True
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
 
         try:
             Cart(request).clear()
             request.session.pop('coupon_code', None)
+            request.session.pop('pending_payment_session', None)
+            request.session.pop('skip_auto_reconcile_once', None)
         except Exception:
             pass
 
@@ -716,22 +872,35 @@ def payment_callback_view(request):
         ):
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
+            request.session.pop('pending_payment_session', None)
+            request.session.pop('skip_auto_reconcile_once', None)
             return redirect('orders:payment_failure')
 
         try:
             order = _verify_and_create_torobpay_order(payment_session)
+        except TorobPayTimeoutError as exc:
+            logger.warning('TorobPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            request.session['skip_auto_reconcile_once'] = True
+            return redirect('orders:payment_failure')
         except TorobPayError as exc:
             logger.error('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
+            request.session.pop('pending_payment_session', None)
+            request.session.pop('skip_auto_reconcile_once', None)
             return redirect('orders:payment_failure')
         except (DatabaseError, ValueError) as exc:
             logger.exception('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            request.session['skip_auto_reconcile_once'] = True
             return redirect('orders:payment_failure')
 
         try:
             Cart(request).clear()
             request.session.pop('coupon_code', None)
+            request.session.pop('pending_payment_session', None)
+            request.session.pop('skip_auto_reconcile_once', None)
         except Exception:
             pass
 
@@ -865,11 +1034,67 @@ def _restore_snapppay_cart(request, payment_session):
 
 
 def payment_failure_view(request):
-    """صفحه نتیجه پرداخت ناموفق (هیچ سفارشی ثبت نشده است)"""
+    """صفحه نتیجه پرداخت ناموفق یا در حال بررسی برای تراکنش‌های معلق درگاه"""
+    pending_session = None
+    is_pending = False
+    error_message = 'متأسفانه پرداخت انجام نشد یا توسط کاربر لغو گردید. هیچ سفارشی ثبت نشد.'
+
+    skip_auto_reconcile = bool(request.session.pop('skip_auto_reconcile_once', False))
+    session_key = (
+        request.GET.get('session')
+        or request.session.get('pending_payment_session')
+        or ''
+    ).strip()
+
+    if session_key and request.user.is_authenticated:
+        ps = PaymentSession.objects.select_related('order').filter(
+            session_key=session_key,
+            user=request.user,
+        ).first()
+        if ps is not None:
+            if ps.status == PaymentSession.Status.COMPLETED and ps.order:
+                request.session.pop('pending_payment_session', None)
+                return redirect('orders:payment_result', order_number=ps.order.order_number)
+            if (
+                ps.status == PaymentSession.Status.PENDING
+                and ps.payment_method in (Order.PaymentMethod.SNAPPPAY, Order.PaymentMethod.TOROBPAY)
+                and (ps.snapppay_payment_token or ps.torob_payment_token)
+            ):
+                if skip_auto_reconcile:
+                    pending_session = ps
+                    is_pending = True
+                    error_message = 'پاسخ نهایی درگاه هنوز دریافت نشده است. لطفاً وضعیت پرداخت را مجدداً بررسی کنید.'
+                else:
+                    outcome, order, msg = reconcile_pending_payment_session(
+                        ps,
+                        allow_pending_verify=True,
+                        expire_after_minutes=None,
+                    )
+                    if outcome == 'completed' and order:
+                        try:
+                            Cart(request).clear()
+                            request.session.pop('coupon_code', None)
+                            request.session.pop('pending_payment_session', None)
+                        except Exception:
+                            pass
+                        return redirect('orders:payment_result', order_number=order.order_number)
+                    if outcome == 'pending':
+                        pending_session = ps
+                        is_pending = True
+                        error_message = msg or 'پرداخت شما در انتظار تأیید نهایی از سوی درگاه است.'
+                    else:
+                        request.session.pop('pending_payment_session', None)
+                        if msg:
+                            error_message = msg
+            elif ps.status == PaymentSession.Status.FAILED:
+                request.session.pop('pending_payment_session', None)
+
     return render(request, 'orders/payment_result.html', {
         'order': None,
         'success': False,
-        'error_message': 'متأسفانه پرداخت انجام نشد یا توسط کاربر لغو گردید. هیچ سفارشی ثبت نشد.',
+        'is_pending': is_pending,
+        'pending_session': pending_session,
+        'error_message': error_message,
     })
 
 
@@ -910,10 +1135,8 @@ def order_detail_view(request, order_number):
     return render(request, 'orders/order_detail.html', context)
 
 
-@login_required
-@require_POST
-def retry_torobpay_verification_view(request, order_number):
-    """بررسی مجدد پرداخت ترب‌پی در صورت قطعی اتصال کاربر پس از پرداخت"""
+def _retry_gateway_verification(request, order_number, *, payment_method, provider_label):
+    """Shared handler for retrying pending SnappPay/TorobPay checkout sessions."""
     order = Order.objects.filter(order_number=order_number, user=request.user).first()
     if order:
         return redirect('orders:detail', order_number=order.order_number)
@@ -921,61 +1144,69 @@ def retry_torobpay_verification_view(request, order_number):
     payment_session = PaymentSession.objects.filter(
         session_key=order_number,
         user=request.user,
-        payment_method=Order.PaymentMethod.TOROBPAY,
+        payment_method=payment_method,
         status=PaymentSession.Status.PENDING,
     ).first()
 
-    if not payment_session or not payment_session.torob_payment_token:
-        messages.error(request, 'این پرداخت برای بررسی مجدد ترب‌پی قابل استفاده نیست.')
+    has_token = bool(
+        payment_session
+        and (
+            payment_session.snapppay_payment_token
+            if payment_method == Order.PaymentMethod.SNAPPPAY
+            else payment_session.torob_payment_token
+        )
+    )
+    if not payment_session or not has_token:
+        messages.error(request, f'این پرداخت برای بررسی مجدد {provider_label} قابل استفاده نیست.')
         return redirect('cart:detail')
 
-    try:
-        order = _verify_and_create_torobpay_order(payment_session)
-    except TorobPayError as exc:
-        logger.warning('TorobPay retry failed for session %s: %s', payment_session.session_key, exc)
-        messages.error(request, 'ترب‌پی هنوز پرداخت را تأیید نکرده است. کمی بعد دوباره تلاش کنید.')
-        return redirect('cart:detail')
-    except (DatabaseError, ValueError) as exc:
-        logger.exception('Could not finalize retried TorobPay session %s: %s', payment_session.session_key, exc)
-        messages.error(request, 'پرداخت تأیید شده اما ثبت سفارش با خطا مواجه شد؛ با پشتیبانی تماس بگیرید.')
-        return redirect('cart:detail')
+    outcome, order, msg = reconcile_pending_payment_session(
+        payment_session,
+        allow_pending_verify=True,
+        expire_after_minutes=None,
+    )
+    if outcome == 'completed' and order:
+        try:
+            Cart(request).clear()
+            request.session.pop('coupon_code', None)
+            request.session.pop('pending_payment_session', None)
+        except Exception:
+            pass
+        messages.success(request, f'پرداخت {provider_label} تأیید شد و سفارش شما با موفقیت ثبت شد.')
+        return redirect('orders:detail', order_number=order.order_number)
 
-    messages.success(request, 'پرداخت ترب‌پی تأیید شد و سفارش شما با موفقیت ثبت شد.')
-    return redirect('orders:detail', order_number=order.order_number)
+    if outcome == 'pending':
+        request.session['pending_payment_session'] = payment_session.session_key
+        messages.warning(request, f'{provider_label} هنوز پرداخت را تأیید نکرده است. کمی بعد دوباره تلاش کنید.')
+        return redirect('orders:payment_failure')
+
+    request.session.pop('pending_payment_session', None)
+    messages.error(request, msg or f'پرداخت در {provider_label} ناموفق یا لغو شده است.')
+    return redirect('orders:payment_failure')
+
+
+@login_required
+@require_POST
+def retry_torobpay_verification_view(request, order_number):
+    """بررسی مجدد پرداخت ترب‌پی در صورت قطعی اتصال کاربر پس از پرداخت"""
+    return _retry_gateway_verification(
+        request,
+        order_number,
+        payment_method=Order.PaymentMethod.TOROBPAY,
+        provider_label='ترب‌پی',
+    )
 
 
 @login_required
 @require_POST
 def retry_snapppay_verification_view(request, order_number):
     """بررسی مجدد پرداخت اسنپ‌پی در صورت قطعی اتصال کاربر پس از پرداخت"""
-    order = Order.objects.filter(order_number=order_number, user=request.user).first()
-    if order:
-        return redirect('orders:detail', order_number=order.order_number)
-
-    payment_session = PaymentSession.objects.filter(
-        session_key=order_number,
-        user=request.user,
+    return _retry_gateway_verification(
+        request,
+        order_number,
         payment_method=Order.PaymentMethod.SNAPPPAY,
-        status=PaymentSession.Status.PENDING,
-    ).first()
-
-    if not payment_session or not payment_session.snapppay_payment_token:
-        messages.error(request, 'این پرداخت برای بررسی مجدد اسنپ‌پی قابل استفاده نیست.')
-        return redirect('cart:detail')
-
-    try:
-        order = _verify_and_create_snapppay_order(payment_session)
-    except SnappPayError as exc:
-        logger.warning('SnappPay retry failed for session %s: %s', payment_session.session_key, exc)
-        messages.error(request, 'اسنپ‌پی هنوز پرداخت را تأیید نکرده است. کمی بعد دوباره تلاش کنید.')
-        return redirect('cart:detail')
-    except (DatabaseError, ValueError) as exc:
-        logger.exception('Could not finalize retried SnappPay session %s: %s', payment_session.session_key, exc)
-        messages.error(request, 'پرداخت تأیید شده اما ثبت سفارش با خطا مواجه شد؛ با پشتیبانی تماس بگیرید.')
-        return redirect('cart:detail')
-
-    messages.success(request, 'پرداخت اسنپ‌پی تأیید شد و سفارش شما با موفقیت ثبت شد.')
-    return redirect('orders:detail', order_number=order.order_number)
+        provider_label='اسنپ‌پی',
+    )
 
 
 @login_required
@@ -996,23 +1227,18 @@ def cancel_order_view(request, order_number):
                 and order.torob_payment_token
             ):
                 try:
-                    TorobPayService().cancel(order.torob_payment_token)
+                    TorobPayService().cancel_transaction(order.torob_payment_token)
                 except TorobPayError as cancel_error:
-                    try:
-                        provider_status = TorobPayService().get_status(order.torob_payment_token)
-                    except TorobPayError:
-                        provider_status = {}
-                    if provider_status.get('status') not in ('REVERT', 'CANCELED'):
-                        logger.error(
-                            'TorobPay cancellation failed for order %s: %s',
-                            order.order_number,
-                            cancel_error,
-                        )
-                        messages.error(
-                            request,
-                            'لغو سفارش در ترب‌پی تأیید نشد؛ سفارش در سایت هم لغو نشد. کمی بعد دوباره تلاش کنید.',
-                        )
-                        return redirect('orders:detail', order_number=order.order_number)
+                    logger.error(
+                        'TorobPay cancellation failed for order %s: %s',
+                        order.order_number,
+                        cancel_error,
+                    )
+                    messages.error(
+                        request,
+                        'لغو سفارش در ترب‌پی تأیید نشد؛ سفارش در سایت هم لغو نشد. کمی بعد دوباره تلاش کنید.',
+                    )
+                    return redirect('orders:detail', order_number=order.order_number)
 
             if (
                 order.payment_method == Order.PaymentMethod.SNAPPPAY
@@ -1034,19 +1260,7 @@ def cancel_order_view(request, order_number):
 
             # برگشت موجودی و استفاده از کد تخفیف
             if order.status == Order.Status.PROCESSING:
-                for item in order.items.select_related('variant').all():
-                    if item.variant_id:
-                        variant = item.variant.__class__.objects.select_for_update().get(
-                            pk=item.variant_id,
-                        )
-                        variant.stock += item.quantity
-                        variant.save(update_fields=['stock'])
-
-                if order.coupon_id:
-                    type(order.coupon).objects.filter(
-                        pk=order.coupon_id,
-                        used_count__gt=0,
-                    ).update(used_count=F('used_count') - 1)
+                restore_order_inventory_and_coupon(order)
 
             order.status = Order.Status.CANCELLED
             order.save(update_fields=['status', 'updated_at'])
@@ -1322,15 +1536,13 @@ def direct_pay_view(request):
     return render(request, 'orders/pay.html', {'form': form})
 
 
-def verify_and_settle_snapppay_direct_payment(payment):
-    """
-    استعلام، تأیید (Verify) و تسویه (Settle) پرداخت مستقیم اسنپ‌پی به صورت امن و اتمیک.
-    """
+def _verify_and_settle_snapppay_direct_payment_detailed(payment):
+    """Return ('completed'|'terminal'|'timeout'|'error', message, error_code) for SnappPay DirectPayment."""
     if payment.payment_method != Order.PaymentMethod.SNAPPPAY or not payment.snapppay_payment_token:
-        return False, 'توکن پرداخت اسنپ‌پی یافت نشد.'
+        return 'terminal', 'توکن پرداخت اسنپ‌پی یافت نشد.', None
 
     if payment.status == DirectPayment.Status.COMPLETED:
-        return True, 'پرداخت قبلاً ثبت و تأیید شده است.'
+        return 'completed', 'پرداخت قبلاً ثبت و تأیید شده است.', None
 
     lock_key = f'snapppay_direct_lock:{payment.tracking_number}'
     lock_acquired = cache.add(lock_key, '1', timeout=45)
@@ -1339,8 +1551,8 @@ def verify_and_settle_snapppay_direct_payment(payment):
             time.sleep(0.5)
             refreshed = DirectPayment.objects.filter(pk=payment.pk).first()
             if refreshed and refreshed.status == DirectPayment.Status.COMPLETED:
-                return True, 'پرداخت با موفقیت تأیید شد.'
-        return False, 'تراکنش در حال بررسی است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.'
+                return 'completed', 'پرداخت با موفقیت تأیید شد.', None
+        return 'timeout', 'تراکنش در حال بررسی است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.', None
 
     try:
         service = SnappPayService()
@@ -1354,12 +1566,12 @@ def verify_and_settle_snapppay_direct_payment(payment):
             DirectPayment.objects.filter(snapppay_transaction_id=tx_id).exclude(pk=payment.pk).exists()
             or Order.objects.filter(snapppay_transaction_id=tx_id).exists()
         ):
-            return False, 'این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.'
+            return 'terminal', 'این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.', None
 
         with transaction.atomic():
             locked = DirectPayment.objects.select_for_update().get(pk=payment.pk)
             if locked.status == DirectPayment.Status.COMPLETED:
-                return True, 'پرداخت قبلاً ثبت و تأیید شده است.'
+                return 'completed', 'پرداخت قبلاً ثبت و تأیید شده است.', None
 
             locked.status = DirectPayment.Status.COMPLETED
             locked.snapppay_transaction_id = tx_id
@@ -1367,11 +1579,23 @@ def verify_and_settle_snapppay_direct_payment(payment):
             locked.paid_at = timezone.now()
             locked.save(update_fields=['status', 'snapppay_transaction_id', 'ref_id', 'paid_at', 'updated_at'])
             transaction.on_commit(lambda p_id=locked.id: notify_admin_direct_payment(p_id))
-        return True, 'پرداخت اسنپ‌پی با موفقیت تأیید و تسویه شد.'
+        return 'completed', 'پرداخت اسنپ‌پی با موفقیت تأیید و تسویه شد.', None
+    except SnappPayTerminalError as exc:
+        return 'terminal', str(exc), exc.error_code
+    except SnappPayTimeoutError as exc:
+        return 'timeout', str(exc), exc.error_code
     except SnappPayError as exc:
-        return False, str(exc)
+        return 'error', str(exc), exc.error_code
     finally:
         cache.delete(lock_key)
+
+
+def verify_and_settle_snapppay_direct_payment(payment):
+    """
+    استعلام، تأیید (Verify) و تسویه (Settle) پرداخت مستقیم اسنپ‌پی به صورت امن و اتمیک.
+    """
+    outcome, message, _ = _verify_and_settle_snapppay_direct_payment_detailed(payment)
+    return outcome == 'completed', message
 
 
 def _handle_snapppay_direct_pay_callback(request, payment, callback_data):
@@ -1416,14 +1640,10 @@ def _handle_snapppay_direct_pay_callback(request, payment, callback_data):
     return redirect('pay_result', tracking_number=payment.tracking_number)
 
 
-def verify_and_settle_direct_payment(payment):
-    """
-    استعلام وضعیت پرداخت مستقیم از ترب‌پی و تسویه در صورت لزوم.
-    در صورت موفقیت (True, پیام) و در صورت عدم تأیید (False, پیام خطا) بازمی‌گرداند.
-    همچنین از حملات Replay Attack و ثبت مجدد تراکنش‌های قبلی جلوگیری می‌کند.
-    """
+def _verify_and_settle_torobpay_direct_payment_detailed(payment):
+    """Return ('completed'|'terminal'|'timeout'|'error', message) for TorobPay DirectPayment."""
     if payment.payment_method != Order.PaymentMethod.TOROBPAY or not payment.torob_payment_token:
-        return False, 'توکن پرداخت ترب‌پی یافت نشد.'
+        return 'terminal', 'توکن پرداخت ترب‌پی یافت نشد.'
 
     service = TorobPayService()
     try:
@@ -1434,9 +1654,9 @@ def verify_and_settle_direct_payment(payment):
             amount_matches = False
 
         if not amount_matches:
-            return False, 'مبلغ سفارش در ترب‌پی با مبلغ پرداخت مطابقت ندارد.'
+            return 'terminal', 'مبلغ سفارش در ترب‌پی با مبلغ پرداخت مطابقت ندارد.'
 
-        state = status.get('status')
+        state = str(status.get('status') or '').upper()
         if state == 'SETTLE':
             tx_id = str(status.get('transactionId') or '')
         elif state == 'PENDING':
@@ -1447,20 +1667,22 @@ def verify_and_settle_direct_payment(payment):
         elif state == 'VERIFY':
             s = service.settle(payment.torob_payment_token)
             tx_id = str(s.get('transactionId') or '')
+        elif state in GATEWAY_TERMINAL_STATES:
+            return 'terminal', f'وضعیت پرداخت در ترب‌پی: {state}'
         else:
-            return False, f'وضعیت پرداخت در ترب‌پی: {state}'
+            return 'error', f'وضعیت پرداخت در ترب‌پی: {state}'
 
         # جلوگیری از حملات Replay: این شناسه نباید قبلاً برای پرداخت یا سفارش دیگری ثبت شده باشد
         if (
             DirectPayment.objects.filter(torob_transaction_id=tx_id).exclude(pk=payment.pk).exists()
             or Order.objects.filter(torob_transaction_id=tx_id).exists()
         ):
-            return False, 'این شناسه تراکنش ترب‌پی قبلاً در سیستم ثبت شده است.'
+            return 'terminal', 'این شناسه تراکنش ترب‌پی قبلاً در سیستم ثبت شده است.'
 
         with transaction.atomic():
             payment = DirectPayment.objects.select_for_update().get(pk=payment.pk)
             if payment.status == DirectPayment.Status.COMPLETED:
-                return True, 'پرداخت قبلاً ثبت و تأیید شده است.'
+                return 'completed', 'پرداخت قبلاً ثبت و تأیید شده است.'
 
             payment.status = DirectPayment.Status.COMPLETED
             payment.torob_transaction_id = tx_id
@@ -1468,12 +1690,15 @@ def verify_and_settle_direct_payment(payment):
             payment.paid_at = timezone.now()
             payment.save(update_fields=['status', 'torob_transaction_id', 'ref_id', 'paid_at', 'updated_at'])
             transaction.on_commit(lambda p_id=payment.id: notify_admin_direct_payment(p_id))
-        return True, 'پرداخت با موفقیت تأیید و تسویه شد.'
+        return 'completed', 'پرداخت با موفقیت تأیید و تسویه شد.'
+    except TorobPayTimeoutError as exc:
+        return 'timeout', str(exc)
     except TorobPayError as exc:
         # در صورت بروز خطا در مرحله تسویه، یک بار دیگر وضعیت را استعلام می‌کنیم
         try:
             settled_status = service.get_status(payment.torob_payment_token)
-            if settled_status.get('status') == 'SETTLE':
+            settled_state = str(settled_status.get('status') or '').upper()
+            if settled_state == 'SETTLE':
                 tx_id = str(settled_status.get('transactionId') or '')
                 if not (
                     DirectPayment.objects.filter(torob_transaction_id=tx_id).exclude(pk=payment.pk).exists()
@@ -1482,17 +1707,93 @@ def verify_and_settle_direct_payment(payment):
                     with transaction.atomic():
                         payment = DirectPayment.objects.select_for_update().get(pk=payment.pk)
                         if payment.status == DirectPayment.Status.COMPLETED:
-                            return True, 'پرداخت قبلاً تکمیل شده است.'
+                            return 'completed', 'پرداخت قبلاً تکمیل شده است.'
                         payment.status = DirectPayment.Status.COMPLETED
                         payment.torob_transaction_id = tx_id
                         payment.ref_id = tx_id
                         payment.paid_at = timezone.now()
                         payment.save(update_fields=['status', 'torob_transaction_id', 'ref_id', 'paid_at', 'updated_at'])
                         transaction.on_commit(lambda p_id=payment.id: notify_admin_direct_payment(p_id))
-                    return True, 'پرداخت با موفقیت تسویه و تأیید شد.'
+                    return 'completed', 'پرداخت با موفقیت تسویه و تأیید شد.'
+            if settled_state in GATEWAY_TERMINAL_STATES:
+                return 'terminal', f'وضعیت پرداخت در ترب‌پی: {settled_state}'
+        except TorobPayTimeoutError:
+            return 'timeout', str(exc)
         except Exception:
             pass
-        return False, str(exc)
+        return 'error', str(exc)
+
+
+def verify_and_settle_direct_payment(payment):
+    """
+    استعلام وضعیت پرداخت مستقیم از ترب‌پی و تسویه در صورت لزوم.
+    در صورت موفقیت (True, پیام) و در صورت عدم تأیید (False, پیام خطا) بازمی‌گرداند.
+    همچنین از حملات Replay Attack و ثبت مجدد تراکنش‌های قبلی جلوگیری می‌کند.
+    """
+    outcome, message = _verify_and_settle_torobpay_direct_payment_detailed(payment)
+    return outcome == 'completed', message
+
+
+def reconcile_pending_direct_payment(
+    payment,
+    *,
+    allow_pending_verify=True,
+    expire_after_minutes=60,
+):
+    """Query gateway status for a pending DirectPayment and verify/settle or fail it."""
+    if payment.status == DirectPayment.Status.COMPLETED:
+        return 'completed', payment, 'پرداخت قبلاً ثبت و تأیید شده است.'
+    if payment.status in (DirectPayment.Status.FAILED, DirectPayment.Status.CANCELLED):
+        return 'failed', None, 'این تراکنش ناموفق یا لغو شده است.'
+
+    is_expired = (
+        expire_after_minutes is not None
+        and timezone.now() - payment.created_at >= timedelta(minutes=expire_after_minutes)
+    )
+
+    if payment.payment_method == Order.PaymentMethod.SNAPPPAY and payment.snapppay_payment_token:
+        service = SnappPayService()
+        if service.mock_enabled and not allow_pending_verify:
+            try:
+                status_data = service.get_status(payment.snapppay_payment_token)
+            except SnappPayError as exc:
+                if is_expired:
+                    _mark_direct_payment_failed(payment)
+                    return 'failed', None, str(exc)
+                return 'pending', None, str(exc)
+            state = str(status_data.get('status') or '').upper()
+            if state in GATEWAY_TERMINAL_STATES:
+                _mark_direct_payment_failed(payment)
+                return 'failed', None, 'تراکنش در اسنپ‌پی لغو یا برگشت خورده است.'
+            if state == 'PENDING':
+                if is_expired:
+                    _mark_direct_payment_failed(payment)
+                    return 'failed', None, 'مهلت پرداخت اسنپ‌پی به پایان رسیده است.'
+                return 'pending', None, 'پرداخت هنوز در شبیه‌ساز اسنپ‌پی تأیید نشده است.'
+
+        outcome, message, error_code = _verify_and_settle_snapppay_direct_payment_detailed(payment)
+        if outcome == 'completed':
+            payment.refresh_from_db()
+            return 'completed', payment, message
+        if outcome == 'terminal' or (outcome == 'error' and (is_expired or error_code in (1007, 1036))):
+            _mark_direct_payment_failed(payment)
+            return 'failed', None, message
+        return 'pending', None, message
+
+    if payment.payment_method == Order.PaymentMethod.TOROBPAY and payment.torob_payment_token:
+        outcome, message = _verify_and_settle_torobpay_direct_payment_detailed(payment)
+        if outcome == 'completed':
+            payment.refresh_from_db()
+            return 'completed', payment, message
+        if outcome == 'terminal' or (outcome == 'error' and is_expired):
+            _mark_direct_payment_failed(payment)
+            return 'failed', None, message
+        return 'pending', None, message
+
+    if is_expired:
+        _mark_direct_payment_failed(payment)
+        return 'failed', None, 'مهلت تکمیل این پرداخت به پایان رسیده است.'
+    return 'pending', None, 'اطلاعات توکن درگاه برای استعلام خودکار موجود نیست.'
 
 
 @csrf_exempt
@@ -1629,9 +1930,17 @@ def direct_pay_result_view(request, tracking_number):
         and payment.status != DirectPayment.Status.COMPLETED
         and payment.torob_payment_token
     ):
-        success, _ = verify_and_settle_direct_payment(payment)
-        if success:
+        if payment.status == DirectPayment.Status.PENDING:
+            reconcile_pending_direct_payment(
+                payment,
+                allow_pending_verify=True,
+                expire_after_minutes=None,
+            )
             payment.refresh_from_db()
+        else:
+            success, _ = verify_and_settle_direct_payment(payment)
+            if success:
+                payment.refresh_from_db()
 
     # اگر پرداخت اسنپ‌پی در وضعیت در انتظار است، یک بار به صورت خودکار استعلام می‌گیریم
     if (
@@ -1639,9 +1948,12 @@ def direct_pay_result_view(request, tracking_number):
         and payment.status == DirectPayment.Status.PENDING
         and payment.snapppay_payment_token
     ):
-        success, _ = verify_and_settle_snapppay_direct_payment(payment)
-        if success:
-            payment.refresh_from_db()
+        reconcile_pending_direct_payment(
+            payment,
+            allow_pending_verify=True,
+            expire_after_minutes=None,
+        )
+        payment.refresh_from_db()
 
     return render(request, 'orders/pay_result.html', {
         'payment': payment,
@@ -1693,8 +2005,12 @@ def retry_direct_pay_snapppay_view(request, tracking_number):
         messages.error(request, 'این تراکنش ناموفق یا لغو شده است و امکان استعلام مجدد برای آن وجود ندارد.')
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
-    success, message = verify_and_settle_snapppay_direct_payment(payment)
-    if success:
+    outcome, _, message = reconcile_pending_direct_payment(
+        payment,
+        allow_pending_verify=True,
+        expire_after_minutes=None,
+    )
+    if outcome == 'completed':
         messages.success(request, 'پرداخت شما در اسنپ‌پی با موفقیت استعلام و تأیید شد.')
     else:
         messages.warning(request, f'استعلام پرداخت اسنپ‌پی با خطا مواجه شد: {message}')

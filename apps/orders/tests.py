@@ -113,7 +113,7 @@ class OrderPaymentFlowTests(TestCase):
         self.assertEqual(ps.user, self.user)
         self.assertEqual(ps.payment_token, 'sep-token-123')
         self.assertEqual(ps.status, PaymentSession.Status.PENDING)
-        self.assertEqual(ps.final_price, 200000)
+        self.assertEqual(ps.final_price, 200000 + getattr(settings, 'SHIPPING_COST', 0))
 
         # Stock is NOT deducted yet
         self.variant.refresh_from_db()
@@ -1303,6 +1303,12 @@ class SnappPayServiceTests(TestCase):
     TOROBPAY_CLIENT_SECRET='',
     TOROBPAY_USERNAME='',
     TOROBPAY_PASSWORD='',
+    SNAPPPAY_BASE_URL='',
+    SNAPPPAY_CLIENT_ID='',
+    SNAPPPAY_CLIENT_SECRET='',
+    SNAPPPAY_USERNAME='',
+    SNAPPPAY_PASSWORD='',
+    SNAPPPAY_MOCK_MODE=False,
 )
 class SnappPayOrderAndAdminTests(TestCase):
     def setUp(self):
@@ -1459,7 +1465,7 @@ class SnappPayOrderAndAdminTests(TestCase):
                 'state': 'OK',
                 'amount': '1000000',
             })
-        self.assertRedirects(t_res, reverse('orders:payment_failure'))
+            self.assertRedirects(t_res, reverse('orders:payment_failure'))
         ps.refresh_from_db()
         self.assertEqual(ps.status, PaymentSession.Status.PENDING)
 
@@ -1801,6 +1807,419 @@ class SnappPayOrderAndAdminTests(TestCase):
             'description': 'پرداخت قسط اول اکنون و ۳ قسط بعدی ماهانه',
         })
         mock_eligible.assert_called_once_with(self.variant1.final_price)
+
+
+@override_settings(
+    SECURE_SSL_REDIRECT=False,
+    TOROBPAY_CLIENT_ID='',
+    TOROBPAY_CLIENT_SECRET='',
+    TOROBPAY_USERNAME='',
+    TOROBPAY_PASSWORD='',
+    SNAPPPAY_BASE_URL='',
+    SNAPPPAY_CLIENT_ID='',
+    SNAPPPAY_CLIENT_SECRET='',
+    SNAPPPAY_USERNAME='',
+    SNAPPPAY_PASSWORD='',
+    SNAPPPAY_MOCK_MODE=False,
+)
+class PaymentReconciliationAndAdminSafetyTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.user = CustomUser.objects.create_user(
+            phone_number='09123456789',
+            full_name='کاربر تست',
+            email='recon@example.com',
+        )
+        self.admin_user = CustomUser.objects.create_superuser(
+            phone_number='09000000000',
+            full_name='مدیر',
+            password='admin_password_123',
+        )
+        self.perfume = Perfume.objects.create(
+            name='عطر بازیابی',
+            slug='test-recovery-perfume',
+            brand='Test Brand',
+            description='Test',
+        )
+        self.variant = PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=100000,
+            stock=10,
+            sku='recon-sku-50',
+        )
+        self.client.force_login(self.user)
+
+    def _create_pending_session(
+        self,
+        *,
+        session_key='RP-PEND001',
+        payment_method=Order.PaymentMethod.SNAPPPAY,
+        snapp_tx_id='SPPEND0001',
+        snapp_token='sp-tok-1',
+        torob_token='',
+        age_minutes=5,
+    ):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        ps = PaymentSession.objects.create(
+            user=self.user,
+            session_key=session_key,
+            payment_method=payment_method,
+            address_data={
+                'full_name': 'کاربر تست',
+                'phone_number': '09123456789',
+                'province': 'تهران',
+                'city': 'تهران',
+                'address': 'آدرس تست',
+                'postal_code': '1234567890',
+            },
+            items_data=[{
+                'variant_id': self.variant.id,
+                'perfume_name': self.perfume.name,
+                'size': 50,
+                'quantity': 1,
+                'price': 100000,
+                'discount_percent': 0,
+            }],
+            total_price=100000,
+            final_price=100000,
+            snapppay_payment_token=snapp_token,
+            snapppay_transaction_id=snapp_tx_id,
+            torob_payment_token=torob_token,
+            status=PaymentSession.Status.PENDING,
+        )
+        if age_minutes:
+            PaymentSession.objects.filter(pk=ps.pk).update(
+                created_at=timezone.now() - timedelta(minutes=age_minutes)
+            )
+            ps.refresh_from_db()
+        return ps
+
+    @override_settings(
+        SNAPPPAY_BASE_URL='https://stage.snapppay.example',
+        SNAPPPAY_CLIENT_ID='cid',
+        SNAPPPAY_CLIENT_SECRET='csec',
+        SNAPPPAY_USERNAME='usr',
+        SNAPPPAY_PASSWORD='pwd',
+    )
+    def test_snapppay_cancel_transaction_handles_pending_revert_and_timeout_on_settle(self):
+        from apps.orders.snapppay import SnappPayError, SnappPayService, SnappPayTimeoutError
+
+        service = SnappPayService()
+
+        # PENDING state -> falls back to revert()
+        with patch.object(
+            service, 'cancel', side_effect=SnappPayError('invalid status', status_code=400, error_code=1011)
+        ), patch.object(
+            service, 'get_status', return_value={'status': 'PENDING', 'amount': 100000, 'transactionId': 'SP1'}
+        ), patch.object(
+            service, 'revert', return_value={'transactionId': 'SP1'}
+        ) as mock_revert:
+            service.cancel_transaction('tok-pending')
+            mock_revert.assert_called_once_with('tok-pending')
+
+        # Timeout while SETTLE -> retries cancel()
+        with patch.object(
+            service, 'cancel', side_effect=[SnappPayTimeoutError('timeout'), {'transactionId': 'SP2'}]
+        ) as mock_cancel, patch.object(
+            service, 'get_status', return_value={'status': 'SETTLE', 'amount': 100000, 'transactionId': 'SP2'}
+        ):
+            service.cancel_transaction('tok-timeout')
+            self.assertEqual(mock_cancel.call_count, 2)
+
+    def test_torobpay_callback_timeout_keeps_pending_and_payment_failure_shows_retry_and_recovers(self):
+        from apps.orders.torobpay import TorobPayTimeoutError
+
+        ps = self._create_pending_session(
+            session_key='RP-TOROBTO1',
+            payment_method=Order.PaymentMethod.TOROBPAY,
+            snapp_tx_id=None,
+            snapp_token='',
+            torob_token='torob-tok-to1',
+            age_minutes=1,
+        )
+
+        # Callback times out -> session remains PENDING and failure page displays pending retry form
+        with patch('apps.orders.views.TorobPayService.get_status', side_effect=TorobPayTimeoutError('timeout')):
+            cb_res = self.client.get(reverse('orders:payment_callback'), {
+                'transactionId': ps.session_key,
+                'state': 'OK',
+                'amount': '1000000',
+            })
+            self.assertRedirects(cb_res, reverse('orders:payment_failure'))
+            failure_page = self.client.get(reverse('orders:payment_failure'))
+        ps.refresh_from_db()
+        self.assertEqual(ps.status, PaymentSession.Status.PENDING)
+        self.assertContains(failure_page, reverse('orders:torobpay_retry', kwargs={'order_number': ps.session_key}))
+
+        # Later opening payment_failure auto-checks status and recovers the order
+        with patch('apps.orders.views.TorobPayService.get_status', return_value={
+            'status': 'SETTLE',
+            'amount': 1000000,
+            'transactionId': ps.session_key,
+        }):
+            recovered_res = self.client.get(reverse('orders:payment_failure'))
+        order = Order.objects.get(order_number=ps.session_key)
+        self.assertRedirects(recovered_res, reverse('orders:payment_result', kwargs={'order_number': order.order_number}))
+
+    def test_order_history_shows_and_auto_reconciles_pending_snapppay_session(self):
+        ps = self._create_pending_session(
+            session_key='RP-HIST1',
+            snapp_tx_id='SPHIST0001',
+            snapp_token='sp-hist-tok',
+            age_minutes=3,
+        )
+
+        # First visit while gateway times out -> shows pending session with retry button
+        with patch('apps.orders.views.SnappPayService.get_status', side_effect=__import__('apps.orders.snapppay', fromlist=['SnappPayTimeoutError']).SnappPayTimeoutError('timeout')):
+            res_pending = self.client.get(reverse('accounts:order_history'))
+        self.assertEqual(res_pending.status_code, 200)
+        self.assertContains(res_pending, ps.session_key)
+        self.assertContains(res_pending, reverse('orders:snapppay_retry', kwargs={'order_number': ps.session_key}))
+
+        # Clear throttle cache, then gateway confirms SETTLE -> order_history auto-creates Order
+        from django.core.cache import cache
+
+        cache.clear()
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPHIST0001'):
+            res_ok = self.client.get(reverse('accounts:order_history'))
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
+        self.assertNotContains(res_ok, 'پرداخت‌های در انتظار تأیید')
+
+    def test_admin_save_model_cancels_gateway_and_restores_stock_or_blocks_on_error(self):
+        from apps.orders.snapppay import SnappPayError
+
+        order = Order.objects.create(
+            user=self.user,
+            order_number='RP-ADMSAVE1',
+            full_name='کاربر تست',
+            phone_number='09123456789',
+            province='تهران',
+            city='تهران',
+            address='آدرس',
+            postal_code='1234567890',
+            total_price=100000,
+            final_price=100000,
+            status=Order.Status.PROCESSING,
+            payment_method=Order.PaymentMethod.SNAPPPAY,
+            snapppay_payment_token='sp-adm-save-tok',
+            snapppay_transaction_id='SPADMSV001',
+        )
+        OrderItem.objects.create(
+            order=order,
+            variant=self.variant,
+            perfume_name=self.perfume.name,
+            size=50,
+            quantity=2,
+            price=100000,
+        )
+        self.variant.stock = 8
+        self.variant.save()
+
+        self.client.force_login(self.admin_user)
+        change_url = reverse('admin:orders_order_change', args=[order.pk])
+        post_data = {
+            'status': Order.Status.CANCELLED,
+            'payment_method': Order.PaymentMethod.SNAPPPAY,
+            'note': '',
+            'admin_note': 'لغو توسط ادمین',
+            'return_reason': '',
+            'full_name': order.full_name,
+            'phone_number': order.phone_number,
+            'province': order.province,
+            'city': order.city,
+            'address': order.address,
+            'postal_code': order.postal_code,
+            'shipping_cost': '0',
+            'coupon': '',
+            'tracking_code': '',
+            'items-TOTAL_FORMS': '1',
+            'items-INITIAL_FORMS': '1',
+            'items-MIN_NUM_FORMS': '0',
+            'items-MAX_NUM_FORMS': '1000',
+            'items-0-id': str(order.items.first().pk),
+            'items-0-order': str(order.pk),
+            'items-0-variant': str(self.variant.pk),
+        }
+
+        # Gateway failure must block transition to CANCELLED and leave stock intact
+        with patch('apps.orders.admin.SnappPayService.cancel_transaction', side_effect=SnappPayError('denied')):
+            res_fail = self.client.post(change_url, post_data)
+        self.assertEqual(res_fail.status_code, 302)
+        order.refresh_from_db()
+        self.variant.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PROCESSING)
+        self.assertEqual(self.variant.stock, 8)
+
+        # Gateway success cancels transaction, saves CANCELLED, and restores stock
+        with patch('apps.orders.admin.SnappPayService.cancel_transaction') as mock_cancel:
+            res_ok = self.client.post(change_url, post_data)
+        self.assertEqual(res_ok.status_code, 302)
+        mock_cancel.assert_called_once_with('sp-adm-save-tok')
+        order.refresh_from_db()
+        self.variant.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.CANCELLED)
+        self.assertEqual(self.variant.stock, 10)
+
+        # OrderAdmin live Get Status endpoint works
+        with patch('apps.orders.admin.SnappPayService.get_status', return_value={
+            'status': 'CANCEL',
+            'amount': 1000000,
+            'transactionId': 'SPADMSV001',
+        }):
+            status_res = self.client.get(reverse('admin:orders_order_snapppay_status', args=[order.pk]), follow=True)
+        self.assertEqual(status_res.status_code, 200)
+        self.assertContains(status_res, 'CANCEL')
+
+    def test_paymentsession_admin_recheck_action_and_detail_view(self):
+        from apps.orders.snapppay import SnappPayTerminalError
+
+        ps_ok = self._create_pending_session(
+            session_key='RP-ADMPS1',
+            snapp_tx_id='SPADMPS001',
+            snapp_token='tok-adm-ps1',
+            age_minutes=5,
+        )
+        ps_fail = self._create_pending_session(
+            session_key='RP-ADMPS2',
+            snapp_tx_id='SPADMPS002',
+            snapp_token='tok-adm-ps2',
+            age_minutes=5,
+        )
+
+        self.client.force_login(self.admin_user)
+
+        # Detail button recovers ps_ok
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPADMPS001'):
+            res_detail = self.client.get(reverse('admin:orders_paymentsession_recheck', args=[ps_ok.pk]))
+        self.assertRedirects(res_detail, reverse('admin:orders_paymentsession_change', args=[ps_ok.pk]))
+        ps_ok.refresh_from_db()
+        self.assertEqual(ps_ok.status, PaymentSession.Status.COMPLETED)
+        self.assertIsNotNone(ps_ok.order)
+
+        # Changelist action marks terminal REVERT ps_fail as FAILED
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', side_effect=SnappPayTerminalError('reverted')):
+            res_action = self.client.post(reverse('admin:orders_paymentsession_changelist'), {
+                'action': 'recheck_gateway_status',
+                '_selected_action': [str(ps_fail.pk)],
+            })
+        self.assertEqual(res_action.status_code, 302)
+        ps_fail.refresh_from_db()
+        self.assertEqual(ps_fail.status, PaymentSession.Status.FAILED)
+
+    def test_check_pending_payments_command_reconciles_sessions_and_direct_payments(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from django.utils import timezone
+        from datetime import timedelta
+        from apps.orders.snapppay import SnappPayError, SnappPayTerminalError, SnappPayTimeoutError
+
+        ps_too_new = self._create_pending_session(
+            session_key='RP-CMD0',
+            snapp_tx_id='SPCMD00000',
+            snapp_token='tok-cmd-0',
+            age_minutes=0,
+        )
+        ps_complete = self._create_pending_session(
+            session_key='RP-CMD1',
+            snapp_tx_id='SPCMD00001',
+            snapp_token='tok-cmd-1',
+            age_minutes=5,
+        )
+        ps_reverted = self._create_pending_session(
+            session_key='RP-CMD2',
+            snapp_tx_id='SPCMD00002',
+            snapp_token='tok-cmd-2',
+            age_minutes=5,
+        )
+        ps_timeout = self._create_pending_session(
+            session_key='RP-CMD3',
+            snapp_tx_id='SPCMD00003',
+            snapp_token='tok-cmd-3',
+            age_minutes=90,
+        )
+        ps_expired = self._create_pending_session(
+            session_key='RP-CMD4',
+            snapp_tx_id='SPCMD00004',
+            snapp_token='tok-cmd-4',
+            age_minutes=90,
+        )
+
+        dp_complete = DirectPayment.objects.create(
+            user=self.user,
+            amount=50000,
+            payment_method=Order.PaymentMethod.SNAPPPAY,
+            snapppay_payment_token='dp-cmd-tok1',
+            snapppay_transaction_id='SDCMD00001',
+            status=DirectPayment.Status.PENDING,
+        )
+        DirectPayment.objects.filter(pk=dp_complete.pk).update(
+            created_at=timezone.now() - timedelta(minutes=5)
+        )
+
+        def fake_verify_and_settle(*, payment_token, expected_transaction_id, expected_amount_toman):
+            if payment_token == 'tok-cmd-1':
+                return 'SPCMD00001'
+            if payment_token == 'tok-cmd-2':
+                raise SnappPayTerminalError('REVERT')
+            if payment_token == 'tok-cmd-3':
+                raise SnappPayTimeoutError('timeout')
+            if payment_token == 'tok-cmd-4':
+                raise SnappPayError('unpaid', error_code=1011)
+            if payment_token == 'dp-cmd-tok1':
+                return 'SDCMD00001'
+            raise AssertionError(f'Unexpected token {payment_token}')
+
+        out = StringIO()
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', side_effect=fake_verify_and_settle):
+            call_command('check_pending_payments', min_age=2, expire_after=60, stdout=out)
+
+        ps_too_new.refresh_from_db()
+        ps_complete.refresh_from_db()
+        ps_reverted.refresh_from_db()
+        ps_timeout.refresh_from_db()
+        ps_expired.refresh_from_db()
+        dp_complete.refresh_from_db()
+
+        self.assertEqual(ps_too_new.status, PaymentSession.Status.PENDING)
+        self.assertEqual(ps_complete.status, PaymentSession.Status.COMPLETED)
+        self.assertIsNotNone(ps_complete.order)
+        self.assertEqual(ps_reverted.status, PaymentSession.Status.FAILED)
+        self.assertEqual(ps_timeout.status, PaymentSession.Status.PENDING)
+        self.assertEqual(ps_expired.status, PaymentSession.Status.FAILED)
+        self.assertEqual(dp_complete.status, DirectPayment.Status.COMPLETED)
+        self.assertIn('sessions(checked=4, completed=1, failed=2, pending=1)', out.getvalue())
+
+    @override_settings(DEBUG=True, SNAPPPAY_MOCK_MODE=True, SNAPPPAY_BASE_URL='')
+    def test_check_pending_payments_does_not_auto_approve_unpaid_mock_session(self):
+        from io import StringIO
+        from django.core.management import call_command
+        from apps.orders.snapppay import SnappPayService
+
+        service = SnappPayService()
+        service._save_mock_tx('MOCK-SP-SPMOCK0001', {
+            'transactionId': 'SPMOCK0001',
+            'amount': 1000000,
+            'status': 'PENDING',
+            'cart_list': [],
+        })
+        ps = self._create_pending_session(
+            session_key='RP-MOCKCMD1',
+            snapp_tx_id='SPMOCK0001',
+            snapp_token='MOCK-SP-SPMOCK0001',
+            age_minutes=5,
+        )
+
+        call_command('check_pending_payments', min_age=2, expire_after=60, stdout=StringIO())
+        ps.refresh_from_db()
+        self.assertEqual(ps.status, PaymentSession.Status.PENDING)
+        self.assertIsNone(ps.order)
+
 
 
 

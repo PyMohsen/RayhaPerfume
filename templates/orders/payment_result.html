@@ -3,7 +3,7 @@
 {% block title %}نتیجه پرداخت{% endblock %}
 {% block content %}
 <div class="container">
-    <div class="payment-result {% if success %}success{% else %}failed{% endif %}">
+    <div class="payment-result {% if success %}success{% elif is_pending %}pending{% else %}failed{% endif %}">
         {% if success %}
         <div class="result-icon result-icon-success">
             <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -19,6 +19,32 @@
             <p>مبلغ پرداختی: <strong>{{ order.final_price|price_format }} تومان</strong></p>
         </div>
         <a href="{% url 'orders:detail' order_number=order.order_number %}" class="btn btn-primary">مشاهده جزئیات سفارش</a>
+        {% elif is_pending and pending_session %}
+        <div class="result-icon" style="width: 72px; height: 72px; margin: 0 auto 1.5rem auto; background: #fffbeb; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <polyline points="12 6 12 12 16 14"/>
+            </svg>
+        </div>
+        <h1 style="color: #b45309;">در حال بررسی وضعیت پرداخت</h1>
+        <p class="result-message">پاسخ نهایی درگاه {{ pending_session.get_payment_method_display }} هنوز دریافت نشده است. می‌توانید وضعیت پرداخت را مجدداً استعلام بگیرید.</p>
+        <div class="result-details">
+            <p>شماره جلسه پرداخت: <strong style="font-family: monospace; direction: ltr;">{{ pending_session.session_key }}</strong></p>
+            <p>مبلغ: <strong>{{ pending_session.final_price|price_format }} تومان</strong></p>
+            <p>روش پرداخت: <strong>{{ pending_session.get_payment_method_display }}</strong></p>
+        </div>
+        {% if pending_session.payment_method == 'snapppay' %}
+        <form method="POST" action="{% url 'orders:snapppay_retry' order_number=pending_session.session_key %}" style="display: inline;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary" style="background: #f59e0b; border-color: #f59e0b;">بررسی مجدد وضعیت از اسنپ‌پی</button>
+        </form>
+        {% elif pending_session.payment_method == 'torobpay' %}
+        <form method="POST" action="{% url 'orders:torobpay_retry' order_number=pending_session.session_key %}" style="display: inline;">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary" style="background: #f59e0b; border-color: #f59e0b;">بررسی مجدد وضعیت از ترب‌پی</button>
+        </form>
+        {% endif %}
+        <a href="{% url 'accounts:order_history' %}" class="btn btn-outline">سفارشات من</a>
         {% else %}
         <div class="result-icon result-icon-failed">
             <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--danger)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
