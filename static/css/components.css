@@ -3623,59 +3623,7 @@ body.drawer-open {
     color: var(--gray-600);
 }
 
-/* ---------- FAQ ---------- */
-.faq-list {
-    max-width: 800px;
-    margin: 0 auto;
-}
-
-.faq-item {
-    background: var(--white);
-    border-radius: var(--radius-xl);
-    margin-bottom: var(--space-3);
-    box-shadow: var(--shadow-sm);
-    overflow: hidden;
-}
-
-.faq-question {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: var(--space-5) var(--space-6);
-    font-size: var(--font-size-base);
-    font-weight: 600;
-    color: var(--gray-800);
-    text-align: right;
-    cursor: pointer;
-    background: none;
-    border: none;
-}
-
-.faq-arrow {
-    font-size: var(--font-size-sm);
-    transition: transform 0.3s ease;
-    color: var(--gray-400);
-}
-
-.faq-item.open .faq-arrow {
-    transform: rotate(180deg);
-}
-
-.faq-answer {
-    max-height: 0;
-    overflow: hidden;
-    transition: max-height 0.3s ease, padding 0.3s ease;
-    padding: 0 var(--space-6);
-    color: var(--gray-600);
-    line-height: 1.8;
-    font-size: var(--font-size-sm);
-}
-
-.faq-item.open .faq-answer {
-    max-height: 500px;
-    padding: 0 var(--space-6) var(--space-5);
-}
+/* ---------- FAQ styles moved to static/css/faq.css ---------- */
 
 /* ---------- Profile Form ---------- */
 .profile-form {

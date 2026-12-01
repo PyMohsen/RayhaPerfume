@@ -1,7 +1,14 @@
+import json
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import connection
 from django.test import TestCase, Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse, resolve
-from apps.core.models import SiteSettings
-from apps.core.views import return_policy_view
+
+from apps.core.models import SiteSettings, FAQCategory, FAQ
+from apps.core.views import return_policy_view, faq_view
 from apps.products.models import Perfume, Gender, PerfumeVariant
 
 
@@ -253,5 +260,357 @@ class HomePageStockFilteringTests(TestCase):
 
         self.assertIn('عطر موجود مردانه', content)
         self.assertIn('عطر موجود زنانه', content)
+
+
+class FAQModelTests(TestCase):
+    """تست‌های مدل‌های دسته‌بندی و سؤالات متداول"""
+
+    def test_category_auto_slug_and_uniqueness_for_persian_titles(self):
+        cat1 = FAQCategory.objects.create(title='ارسال و تحویل', icon='truck', order=1)
+        cat2 = FAQCategory.objects.create(title='ارسال و تحویل', icon='package', order=2)
+
+        self.assertEqual(cat1.slug, 'ارسال-و-تحویل')
+        self.assertEqual(cat2.slug, 'ارسال-و-تحویل-1')
+        self.assertIsNotNone(cat1.created_at)
+        self.assertIsNotNone(cat1.updated_at)
+
+    def test_category_clean_generates_slug_before_unique_validation(self):
+        cat = FAQCategory(title='ضمانت اصالت کالا', slug='', icon='shield-check')
+        cat.full_clean()
+        self.assertEqual(cat.slug, 'ضمانت-اصالت-کالا')
+        cat.save()
+
+        duplicate = FAQCategory(title='دوم', slug='ضمانت-اصالت-کالا')
+        with self.assertRaises(ValidationError):
+            duplicate.full_clean()
+
+    def test_faq_ordering_and_cascade(self):
+        cat = FAQCategory.objects.create(title='خرید و پرداخت', order=1)
+        faq2 = FAQ.objects.create(category=cat, question='سؤال دوم', answer='پاسخ دوم', order=2)
+        faq1 = FAQ.objects.create(category=cat, question='سؤال اول', answer='پاسخ اول', order=1)
+
+        self.assertEqual(list(cat.faqs.all()), [faq1, faq2])
+        self.assertIsNotNone(faq1.created_at)
+        self.assertIsNotNone(faq1.updated_at)
+
+        cat.delete()
+        self.assertEqual(FAQ.objects.count(), 0)
+
+
+class FAQViewAndSecurityTests(TestCase):
+    """تست‌های نمایش داینامیک، فیلتر، ترتیب، کارایی کوئری، SEO و امنیت XSS در صفحه FAQ"""
+
+    def setUp(self):
+        self.client = Client()
+        self.faq_url = reverse('core:faq')
+
+    def test_faq_url_and_empty_state(self):
+        resolved = resolve(self.faq_url)
+        self.assertEqual(resolved.func, faq_view)
+
+        response = self.client.get(self.faq_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'core/faq.html')
+        content = response.content.decode('utf-8')
+
+        self.assertIn('سؤالات متداول', content)
+        self.assertIn('پاسخ پرسش‌های شما درباره محصولات، خرید و خدمات عطر رایحا', content)
+        self.assertIn('هنوز پاسخ سؤالتان را پیدا نکرده‌اید؟', content)
+        self.assertIn('ما اینجا هستیم تا برای انتخاب بهترین رایحه و تجربه خریدی مطمئن همراهتان باشیم.', content)
+        self.assertIn('ارتباط با پشتیبانی', content)
+        self.assertIn(f'href="{reverse("core:contact")}"', content)
+        self.assertIn('در حال حاضر پرسش و پاسخی ثبت نشده است', content)
+        self.assertNotIn('application/ld+json', content)
+
+    def test_active_filtering_empty_category_exclusion_and_ordering(self):
+        cat_second = FAQCategory.objects.create(
+            title='دسته دوم نمایشی',
+            description='توضیح دسته دوم',
+            icon='credit-card',
+            is_active=True,
+            order=20,
+        )
+        cat_first = FAQCategory.objects.create(
+            title='دسته اول نمایشی',
+            description='توضیح دسته اول',
+            icon='truck',
+            is_active=True,
+            order=10,
+        )
+        cat_inactive = FAQCategory.objects.create(
+            title='دسته غیرفعال',
+            is_active=False,
+            order=1,
+        )
+        cat_no_active_faq = FAQCategory.objects.create(
+            title='دسته بدون سؤال فعال',
+            is_active=True,
+            order=2,
+        )
+
+        # سؤالات برای دسته اول با ترتیب معکوس زمان ساخت
+        FAQ.objects.create(category=cat_first, question='سؤال ۱-۲', answer='پاسخ ۱-۲', is_active=True, order=20)
+        FAQ.objects.create(category=cat_first, question='سؤال ۱-۱', answer='پاسخ ۱-۱', is_active=True, order=10)
+        FAQ.objects.create(category=cat_first, question='سؤال غیرفعال ۱', answer='نباید دیده شود', is_active=False, order=1)
+
+        # سؤال برای دسته دوم
+        FAQ.objects.create(category=cat_second, question='سؤال ۲-۱', answer='پاسخ ۲-۱', is_active=True, order=1)
+
+        # سؤال فعال در دسته غیرفعال و سؤال غیرفعال در دسته فعال بدون سؤال فعال
+        FAQ.objects.create(category=cat_inactive, question='سؤال در دسته غیرفعال', answer='مخفی', is_active=True, order=1)
+        FAQ.objects.create(category=cat_no_active_faq, question='سؤال غیرفعال تنها', answer='مخفی', is_active=False, order=1)
+
+        response = self.client.get(self.faq_url)
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode('utf-8')
+
+        # دسته‌بندی‌های غیرفعال و بدون سؤال فعال نمایش داده نشوند
+        self.assertNotIn('دسته غیرفعال', content)
+        self.assertNotIn('سؤال در دسته غیرفعال', content)
+        self.assertNotIn('دسته بدون سؤال فعال', content)
+        self.assertNotIn('سؤال غیرفعال تنها', content)
+        self.assertNotIn('سؤال غیرفعال ۱', content)
+
+        # فقط دسته‌های فعال دارای سؤال فعال به ترتیب order نمایش داده شوند
+        categories_ctx = list(response.context['categories'])
+        self.assertEqual(categories_ctx, [cat_first, cat_second])
+        self.assertEqual(categories_ctx[0].active_faq_count, 2)
+        self.assertEqual(categories_ctx[1].active_faq_count, 1)
+
+        # ترتیب نمایش دسته‌ها و سؤالات در HTML خروجی
+        self.assertLess(content.index('دسته اول نمایشی'), content.index('دسته دوم نمایشی'))
+        self.assertLess(content.index('سؤال ۱-۱'), content.index('سؤال ۱-۲'))
+        self.assertIn('۲ پرسش', content)
+        self.assertIn('۱ پرسش', content)
+
+        # بررسی JSON-LD سئو
+        self.assertIn('application/ld+json', content)
+        self.assertIn('"@type": "FAQPage"', content)
+
+    def test_query_count_scales_with_zero_n_plus_one(self):
+        # پیش‌گرم کردن رکورد Singleton تنظیمات سایت تا کوئری ایجاد اولیه در مقایسه لحاظ نشود
+        SiteSettings.get_settings()
+
+        # دو دسته و ۴ سؤال
+        for c_idx in range(2):
+            cat = FAQCategory.objects.create(title=f'دسته {c_idx}', is_active=True, order=c_idx)
+            for f_idx in range(2):
+                FAQ.objects.create(category=cat, question=f'سؤال {c_idx}-{f_idx}', answer='پاسخ', is_active=True, order=f_idx)
+
+        with CaptureQueriesContext(connection) as ctx_small:
+            res_small = self.client.get(self.faq_url)
+            self.assertEqual(res_small.status_code, 200)
+
+        # افزایش به ۷ دسته و ۳۵ سؤال
+        for c_idx in range(2, 7):
+            cat = FAQCategory.objects.create(title=f'دسته {c_idx}', is_active=True, order=c_idx)
+            for f_idx in range(6):
+                FAQ.objects.create(category=cat, question=f'سؤال {c_idx}-{f_idx}', answer='پاسخ', is_active=True, order=f_idx)
+
+        with CaptureQueriesContext(connection) as ctx_large:
+            res_large = self.client.get(self.faq_url)
+            self.assertEqual(res_large.status_code, 200)
+
+        self.assertEqual(len(ctx_small), len(ctx_large))
+
+    def test_multiline_formatting_and_xss_sanitization(self):
+        cat = FAQCategory.objects.create(title='امنیت و قالب‌بندی', is_active=True, order=1)
+        FAQ.objects.create(
+            category=cat,
+            question='سؤال چندخطی با تگ خطرناک؟ </script><script>alert(9)</script>',
+            answer=(
+                'پاراگراف اول\nخط دوم\n\n'
+                '- مورد یک\n- مورد دو\n\n'
+                '<script>alert("xss1")</script>'
+                '<img src="x" onerror="alert(2)">'
+                '<p onclick="alert(3)">متن مجاز</p>'
+                '<a href="javascript:alert(4)">لینک خطرناک</a> '
+                '<a href="https://rayhaperfume.ir/products/">مشاهده فروشگاه</a>'
+            ),
+            is_active=True,
+            order=1,
+        )
+
+        # تست پاسخ ساده چندخطی بدون HTML
+        FAQ.objects.create(
+            category=cat,
+            question='سؤال متن ساده چندخطی',
+            answer='خط نخست\nخط دوم\n\n- نکته اول\n- نکته دوم',
+            is_active=True,
+            order=2,
+        )
+
+        response = self.client.get(self.faq_url)
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode('utf-8')
+
+        # جلوگیری کامل از XSS در HTML و JSON-LD
+        self.assertNotIn('<script>alert', content)
+        self.assertNotIn('onerror=', content)
+        self.assertNotIn('onclick=', content)
+        self.assertNotIn('javascript:', content)
+        self.assertIn('متن مجاز', content)
+        self.assertIn('لینک خطرناک', content)
+        self.assertIn('href="https://rayhaperfume.ir/products/"', content)
+        self.assertIn('rel="noopener noreferrer"', content)
+
+        # قالب‌بندی چندخطی و لیست در متن ساده
+        self.assertIn('<p>خط نخست<br>خط دوم</p>', content)
+        self.assertIn('<ul><li>نکته اول</li><li>نکته دوم</li></ul>', content)
+
+        # بررسی ساختار سالم JSON-LD
+        schema_marker = '<script type="application/ld+json">'
+        start = content.index(schema_marker) + len(schema_marker)
+        end = content.index('</script>', start)
+        schema_data = json.loads(content[start:end])
+        self.assertEqual(schema_data['@type'], 'FAQPage')
+        self.assertEqual(len(schema_data['mainEntity']), 2)
+
+
+class FAQAdminWorkflowTests(TestCase):
+    """تست چرخه کامل مدیریت دسته‌بندی و سؤالات از طریق Django Admin بدون تغییر کد"""
+
+    def setUp(self):
+        User = get_user_model()
+        self.admin_user = User.objects.create_superuser(
+            phone_number='09120000001',
+            password='AdminPassword123!',
+            full_name='مدیر تست',
+        )
+        self.client = Client()
+        self.client.force_login(self.admin_user)
+        self.public_client = Client()
+
+    def test_full_admin_crud_move_filter_search_and_live_site_reflection(self):
+        # ۱. افزودن دو دسته‌بندی جدید از طریق Django Admin (با اسلاگ خالی و عنوان فارسی)
+        res_cat1 = self.client.post(
+            reverse('admin:core_faqcategory_add'),
+            data={
+                'title': 'ارسال و بسته‌بندی',
+                'slug': '',
+                'description': 'اطلاعات ارسال مرسولات',
+                'icon': 'truck',
+                'is_active': 'on',
+                'order': '2',
+                'faqs-TOTAL_FORMS': '0',
+                'faqs-INITIAL_FORMS': '0',
+                'faqs-MIN_NUM_FORMS': '0',
+                'faqs-MAX_NUM_FORMS': '1000',
+            },
+        )
+        self.assertEqual(res_cat1.status_code, 302)
+
+        res_cat2 = self.client.post(
+            reverse('admin:core_faqcategory_add'),
+            data={
+                'title': 'اصالت و گارانتی',
+                'slug': '',
+                'description': '',
+                'icon': 'shield-check',
+                'is_active': 'on',
+                'order': '1',
+                'faqs-TOTAL_FORMS': '0',
+                'faqs-INITIAL_FORMS': '0',
+                'faqs-MIN_NUM_FORMS': '0',
+                'faqs-MAX_NUM_FORMS': '1000',
+            },
+        )
+        self.assertEqual(res_cat2.status_code, 302)
+
+        cat_shipping = FAQCategory.objects.get(title='ارسال و بسته‌بندی')
+        cat_auth = FAQCategory.objects.get(title='اصالت و گارانتی')
+
+        # ۲. افزودن سؤال و پاسخ جدید از طریق Django Admin
+        res_faq1 = self.client.post(
+            reverse('admin:core_faq_add'),
+            data={
+                'category': str(cat_shipping.pk),
+                'question': 'زمان تحویل سفارش چقدر است؟',
+                'answer': 'سفارش‌ها در تهران ۱ تا ۲ روز کاری ارسال می‌شوند.\nدر سایر شهرها ۲ تا ۴ روز کاری.',
+                'is_active': 'on',
+                'order': '1',
+            },
+        )
+        self.assertEqual(res_faq1.status_code, 302)
+        faq1 = FAQ.objects.get(question='زمان تحویل سفارش چقدر است؟')
+
+        # بررسی نمایش فوری در صفحه FAQ سایت بدون هیچ تغییر کد
+        site_res = self.public_client.get(reverse('core:faq'))
+        self.assertContains(site_res, 'ارسال و بسته‌بندی')
+        self.assertContains(site_res, 'زمان تحویل سفارش چقدر است؟')
+        self.assertContains(site_res, 'سفارش‌ها در تهران ۱ تا ۲ روز کاری ارسال می‌شوند.')
+        # دسته دوم هنوز سؤالی ندارد پس نباید نمایش داده شود
+        self.assertNotContains(site_res, 'اصالت و گارانتی')
+
+        # ۳. تست جستجو و فیلتر در Django Admin
+        search_res = self.client.get(reverse('admin:core_faq_changelist'), {'q': 'تهران'})
+        self.assertEqual(search_res.status_code, 200)
+        self.assertContains(search_res, 'زمان تحویل سفارش چقدر است؟')
+
+        filter_res = self.client.get(
+            reverse('admin:core_faq_changelist'),
+            {'is_active__exact': '1', 'category__id__exact': str(cat_shipping.pk)},
+        )
+        self.assertEqual(filter_res.status_code, 200)
+        self.assertContains(filter_res, 'زمان تحویل سفارش چقدر است؟')
+
+        # تست autocomplete دسته‌بندی در ادمین
+        auto_res = self.client.get(
+            reverse('admin:autocomplete'),
+            {'app_label': 'core', 'model_name': 'faq', 'field_name': 'category', 'term': 'اصالت'},
+        )
+        self.assertEqual(auto_res.status_code, 200)
+        auto_texts = [item['text'] for item in auto_res.json()['results']]
+        self.assertIn('اصالت و گارانتی', auto_texts)
+
+        # ۴. انتقال سؤال به دسته‌بندی دیگر از طریق ویرایش در Django Admin
+        res_move = self.client.post(
+            reverse('admin:core_faq_change', args=[faq1.pk]),
+            data={
+                'category': str(cat_auth.pk),
+                'question': 'زمان تحویل سفارش چقدر است؟',
+                'answer': 'پاسخ به‌روزرسانی‌شده پس از انتقال دسته‌بندی.',
+                'is_active': 'on',
+                'order': '1',
+            },
+        )
+        self.assertEqual(res_move.status_code, 302)
+
+        site_after_move = self.public_client.get(reverse('core:faq'))
+        self.assertContains(site_after_move, 'اصالت و گارانتی')
+        self.assertContains(site_after_move, 'پاسخ به‌روزرسانی‌شده پس از انتقال دسته‌بندی.')
+        self.assertNotContains(site_after_move, 'ارسال و بسته‌بندی')
+
+        # ۵. غیرفعال کردن سؤال و بررسی حذف فوری از صفحه سایت
+        res_deactivate = self.client.post(
+            reverse('admin:core_faq_change', args=[faq1.pk]),
+            data={
+                'category': str(cat_auth.pk),
+                'question': 'زمان تحویل سفارش چقدر است؟',
+                'answer': 'پاسخ به‌روزرسانی‌شده پس از انتقال دسته‌بندی.',
+                'order': '1',
+            },
+        )
+        self.assertEqual(res_deactivate.status_code, 302)
+
+        site_after_deactivate = self.public_client.get(reverse('core:faq'))
+        self.assertNotContains(site_after_deactivate, 'زمان تحویل سفارش چقدر است؟')
+        self.assertNotContains(site_after_deactivate, 'اصالت و گارانتی')
+
+        # ۶. حذف سؤال و دسته‌بندی از طریق Django Admin
+        res_del_faq = self.client.post(
+            reverse('admin:core_faq_delete', args=[faq1.pk]),
+            data={'post': 'yes'},
+        )
+        self.assertEqual(res_del_faq.status_code, 302)
+        self.assertFalse(FAQ.objects.filter(pk=faq1.pk).exists())
+
+        res_del_cat = self.client.post(
+            reverse('admin:core_faqcategory_delete', args=[cat_shipping.pk]),
+            data={'post': 'yes'},
+        )
+        self.assertEqual(res_del_cat.status_code, 302)
+        self.assertFalse(FAQCategory.objects.filter(pk=cat_shipping.pk).exists())
+
 
 

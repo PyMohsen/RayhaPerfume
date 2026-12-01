@@ -1,23 +1,168 @@
 {% extends 'base.html' %}
-{% block title %}سوالات متداول{% endblock %}
-{% block meta_description %}پاسخ به متداول‌ترین سوالات کاربران درباره نحوه سفارش‌گذاری، ضمانت اصالت عطرها، روش‌های پرداخت، نحوه ارسال و پیگیری مرسولات در فروشگاه عطر رایحا.{% endblock %}
+{% load static %}
+{% load product_tags %}
+{% load faq_tags %}
+
+{% block title %}سؤالات متداول{% endblock %}
+{% block meta_description %}پاسخ به متداول‌ترین سوالات کاربران درباره خرید عطر و ادکلن اصل، نحوه سفارش‌گذاری، ضمانت اصالت کالا، روش‌های پرداخت، ارسال و پشتیبانی در فروشگاه عطر رایحا.{% endblock %}
+
+{% block extra_head %}
+<meta property="og:title" content="سؤالات متداول | فروشگاه عطر رایحا">
+<meta property="og:description" content="پاسخ پرسش‌های شما درباره محصولات، خرید و خدمات عطر رایحا">
+<meta property="og:type" content="website">
+{% if faq_schema_json %}
+<script type="application/ld+json">{{ faq_schema_json }}</script>
+{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/faq.css' %}">
+{% endblock %}
+
 {% block content %}
-<div class="container">
-    <div class="page-header"><h1 class="page-title">سوالات متداول</h1></div>
-    {% if faqs %}
-    <div class="faq-list">
-        {% for faq in faqs %}
-        <div class="faq-item">
-            <button class="faq-question" onclick="this.parentElement.classList.toggle('open')">
-                <span>{{ faq.question }}</span>
-                <span class="faq-arrow">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-                </span>
-            </button>
-            <div class="faq-answer">{{ faq.answer|linebreaks }}</div>
-        </div>
-        {% endfor %}
+<div class="container faq-page" data-faq-root>
+    <div class="faq-shell">
+        <nav class="breadcrumb faq-breadcrumb" aria-label="مسیر صفحه">
+            <a href="{% url 'core:home' %}">خانه</a>
+            <span class="breadcrumb-sep">›</span>
+            <span class="breadcrumb-current">سؤالات متداول</span>
+        </nav>
+
+        <!-- بخش Hero -->
+        <section class="faq-hero" aria-labelledby="faq-hero-title">
+            <div class="faq-hero-eyebrow">
+                <span class="faq-hero-eyebrow-dot" aria-hidden="true"></span>
+                <span>مرکز راهنمای مشتریان عطر رایحا</span>
+            </div>
+            <h1 id="faq-hero-title" class="faq-hero-title">سؤالات متداول</h1>
+            <p class="faq-hero-subtitle">پاسخ پرسش‌های شما درباره محصولات، خرید و خدمات عطر رایحا</p>
+            <div class="faq-hero-divider" aria-hidden="true"></div>
+        </section>
+
+        {% if categories %}
+        <!-- بخش دسته‌بندی‌ها -->
+        <section class="faq-categories-block" aria-label="دسته‌بندی سؤالات متداول">
+            <div class="faq-categories-toolbar">
+                <span class="faq-categories-heading">دسته‌بندی پرسش‌ها</span>
+                {% if categories|length > 1 %}
+                <button type="button" class="faq-filter-all-btn is-active" data-category-all aria-pressed="true">
+                    <span>همه دسته‌بندی‌ها</span>
+                    <span class="faq-count-pill">{{ total_faq_count|persian_digits }} پرسش</span>
+                </button>
+                {% endif %}
+            </div>
+
+            <div class="faq-categories-grid">
+                {% for category in categories %}
+                <button
+                    type="button"
+                    class="faq-category-card"
+                    data-category-filter="cat-{{ category.pk }}"
+                    data-category-slug="{{ category.slug }}"
+                    aria-pressed="false"
+                >
+                    <div class="faq-category-card-top">
+                        <span class="faq-category-icon-box">
+                            {% render_faq_icon category.icon %}
+                        </span>
+                        <span class="faq-count-pill">{{ category.active_faq_count|persian_digits }} پرسش</span>
+                    </div>
+                    <span class="faq-category-card-title">{{ category.title }}</span>
+                    {% if category.description %}
+                    <span class="faq-category-card-desc">{{ category.description }}</span>
+                    {% endif %}
+                </button>
+                {% endfor %}
+            </div>
+        </section>
+
+        <!-- بخش Accordion -->
+        <section class="faq-sections-stack" aria-label="فهرست پرسش و پاسخ‌ها">
+            {% for category in categories %}
+            <section
+                class="faq-category-section"
+                id="category-{{ category.slug }}"
+                data-category-id="cat-{{ category.pk }}"
+                aria-labelledby="faq-cat-heading-{{ category.pk }}"
+            >
+                <div class="faq-section-header">
+                    <div class="faq-section-title-group">
+                        <span class="faq-section-icon">
+                            {% render_faq_icon category.icon %}
+                        </span>
+                        <div>
+                            <h2 id="faq-cat-heading-{{ category.pk }}" class="faq-section-title">{{ category.title }}</h2>
+                            {% if category.description %}
+                            <p class="faq-section-desc">{{ category.description }}</p>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <span class="faq-section-badge">{{ category.active_faq_count|persian_digits }} سؤال</span>
+                </div>
+
+                <div class="faq-accordion-list">
+                    {% for faq in category.active_faqs %}
+                    <article class="faq-item" data-faq-id="{{ faq.pk }}">
+                        <h3 class="faq-item-heading">
+                            <button
+                                type="button"
+                                class="faq-question"
+                                id="faq-trigger-{{ faq.pk }}"
+                                aria-expanded="false"
+                                aria-controls="faq-panel-{{ faq.pk }}"
+                            >
+                                <span class="faq-question-text">{{ faq.question }}</span>
+                                <span class="faq-toggle-icon" aria-hidden="true"></span>
+                            </button>
+                        </h3>
+                        <div
+                            class="faq-answer-panel"
+                            id="faq-panel-{{ faq.pk }}"
+                            role="region"
+                            aria-labelledby="faq-trigger-{{ faq.pk }}"
+                            aria-hidden="true"
+                        >
+                            <div class="faq-answer-inner">
+                                <div class="faq-answer-body">{{ faq.answer|faq_answer_html }}</div>
+                            </div>
+                        </div>
+                    </article>
+                    {% endfor %}
+                </div>
+            </section>
+            {% endfor %}
+        </section>
+        {% else %}
+        <!-- حالت خالی بدون هیچ سؤال هاردکدشده -->
+        <section class="faq-empty-card" aria-live="polite">
+            <div class="faq-empty-icon">
+                {% render_faq_icon 'help-circle' %}
+            </div>
+            <h2 class="faq-empty-title">در حال حاضر پرسش و پاسخی ثبت نشده است</h2>
+            <p class="faq-empty-desc">به‌زودی پاسخ پرسش‌های پرتکرار شما در این بخش منتشر خواهد شد. در صورت نیاز می‌توانید مستقیم با پشتیبانی در ارتباط باشید.</p>
+        </section>
+        {% endif %}
+
+        <!-- بخش پایانی -->
+        <section class="faq-cta-card" aria-labelledby="faq-cta-title">
+            <div class="faq-cta-content">
+                <div class="faq-cta-icon">
+                    {% render_faq_icon 'headphones' %}
+                </div>
+                <h2 id="faq-cta-title" class="faq-cta-title">هنوز پاسخ سؤالتان را پیدا نکرده‌اید؟</h2>
+                <p class="faq-cta-desc">ما اینجا هستیم تا برای انتخاب بهترین رایحه و تجربه خریدی مطمئن همراهتان باشیم.</p>
+                <a href="{% url 'core:contact' %}" class="faq-cta-btn">
+                    <span>ارتباط با پشتیبانی</span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="m15 18-6-6 6-6"/>
+                    </svg>
+                </a>
+            </div>
+        </section>
     </div>
-    {% endif %}
 </div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/faq.js' %}"></script>
 {% endblock %}

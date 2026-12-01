@@ -1,14 +1,18 @@
+import json
+
 from django.contrib import messages
-from django.db.models import Q
+from django.db.models import Count, Prefetch, Q
 from django.http import HttpResponse
 from django.conf import settings
 from django.shortcuts import render, redirect
+from django.utils.safestring import mark_safe
 from django.views.decorators.clickjacking import xframe_options_exempt
 
 from apps.products.models import Perfume, Gender, Nature, Taste, Season
 from apps.orders.eitaayar import notify_admin_contact_message
 from .forms import ContactForm
-from .models import SiteSettings, Slider, FAQ
+from .models import SiteSettings, Slider, FAQCategory, FAQ
+from .templatetags.faq_tags import extract_faq_plain_text
 
 
 @xframe_options_exempt
@@ -122,8 +126,55 @@ def contact_view(request):
 
 def faq_view(request):
     """سوالات متداول"""
-    faqs = FAQ.objects.filter(is_active=True)
-    return render(request, 'core/faq.html', {'faqs': faqs})
+    active_faqs_qs = (
+        FAQ.objects.filter(is_active=True)
+        .select_related('category')
+        .order_by('order', 'id')
+    )
+    categories = list(
+        FAQCategory.objects.filter(is_active=True)
+        .annotate(
+            active_faq_count=Count('faqs', filter=Q(faqs__is_active=True), distinct=True)
+        )
+        .filter(active_faq_count__gt=0)
+        .prefetch_related(
+            Prefetch('faqs', queryset=active_faqs_qs, to_attr='active_faqs')
+        )
+        .order_by('order', 'id')
+    )
+    faqs = [faq for category in categories for faq in category.active_faqs]
+    total_faq_count = len(faqs)
+
+    faq_schema_json = ''
+    if faqs:
+        schema_payload = {
+            '@context': 'https://schema.org',
+            '@type': 'FAQPage',
+            'mainEntity': [
+                {
+                    '@type': 'Question',
+                    'name': faq.question,
+                    'acceptedAnswer': {
+                        '@type': 'Answer',
+                        'text': extract_faq_plain_text(faq.answer),
+                    },
+                }
+                for faq in faqs
+            ],
+        }
+        serialized = json.dumps(schema_payload, ensure_ascii=False)
+        faq_schema_json = mark_safe(
+            serialized.replace('<', '\\u003c')
+            .replace('>', '\\u003e')
+            .replace('&', '\\u0026')
+        )
+
+    return render(request, 'core/faq.html', {
+        'categories': categories,
+        'faqs': faqs,
+        'total_faq_count': total_faq_count,
+        'faq_schema_json': faq_schema_json,
+    })
 
 
 def return_policy_view(request):
