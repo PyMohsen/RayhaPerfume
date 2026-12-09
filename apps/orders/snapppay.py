@@ -448,7 +448,8 @@ class SnappPayService:
         """Build SnappPay cartList payload in rials.
 
         items may be Cart items (with 'variant') or dicts with 'id'/'variant_id',
-        'name'/'perfume_name', 'size', 'quantity', 'price'.
+        'name'/'perfume_name', 'size', 'quantity', 'price'. The item price is
+        the final unit price after any general product discount.
         """
         cart_items = []
         items_total_rial = 0
@@ -457,7 +458,7 @@ class SnappPayService:
                 variant = item['variant']
                 item_id = int(variant.pk)
                 item_name = f"{variant.perfume.name} ({variant.size}ml)"
-                unit_price_toman = int(variant.price)
+                unit_price_toman = int(variant.final_price)
                 quantity = int(item['quantity'])
             else:
                 item_id = int(item['id'])
@@ -512,9 +513,9 @@ class SnappPayService:
             items=items,
             shipping_cost_toman=payment_session.shipping_cost,
         )
-        discount_amount_rial = (
-            int(payment_session.discount_amount) + int(payment_session.coupon_discount)
-        ) * 10
+        # General product discounts are already reflected in each cart item amount.
+        # SnappPay's discountAmount is reserved for coupon-code discounts.
+        discount_amount_rial = int(payment_session.coupon_discount) * 10
         final_amount_rial = int(payment_session.final_price) * 10
 
         if cart_list[0]['totalAmount'] - discount_amount_rial != final_amount_rial:

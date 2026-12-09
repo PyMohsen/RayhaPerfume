@@ -294,7 +294,7 @@ class OrderAdmin(admin.ModelAdmin):
                         'id': int(item.variant_id or item.pk),
                         'name': f'{item.perfume_name} ({item.size}ml)',
                         'quantity': qty,
-                        'price': item.price,
+                        'price': item.unit_final_price,
                     })
 
                 if kept_count == 0:
@@ -321,7 +321,9 @@ class OrderAdmin(admin.ModelAdmin):
                 SnappPayService().update(
                     payment_token=order.snapppay_payment_token,
                     amount_toman=new_final_price,
-                    discount_amount_toman=new_item_discount + coupon_discount,
+                    # Product discounts are included in each item's amount;
+                    # discountAmount must contain only the coupon discount.
+                    discount_amount_toman=coupon_discount,
                     cart_id=cart_id,
                     items=updated_items_payload,
                     shipping_cost_toman=shipping_cost,
