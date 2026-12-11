@@ -1,5 +1,7 @@
 import os
+import secrets
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
@@ -585,4 +587,131 @@ class DirectPayment(models.Model):
     def final_price(self):
         """جهت سازگاری با قالب انتقال به درگاه"""
         return self.amount
+
+
+def payment_result_grant_expiry():
+    minutes = getattr(settings, 'PAYMENT_RESULT_GRANT_TTL_MINUTES', 60)
+    return timezone.now() + timedelta(minutes=minutes)
+
+
+def generate_payment_result_grant_token():
+    return secrets.token_urlsafe(32)
+
+
+class PaymentResultGrant(models.Model):
+    """
+    A short-lived, single-target capability that allows an anonymous visitor to
+    view a minimal payment result page.
+
+    A grant is never an authentication credential: it cannot log a user in and
+    it exposes only the payment status, reference, amount, method, and paid time.
+    """
+
+    token = models.CharField(
+        max_length=64,
+        unique=True,
+        editable=False,
+        default=generate_payment_result_grant_token,
+        verbose_name='توکن دسترسی',
+    )
+    session = models.ForeignKey(
+        'PaymentSession',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='result_grants',
+        verbose_name='جلسه پرداخت',
+    )
+    direct_payment = models.ForeignKey(
+        'DirectPayment',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='result_grants',
+        verbose_name='پرداخت مستقیم',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='تاریخ ایجاد')
+    expires_at = models.DateTimeField(
+        default=payment_result_grant_expiry,
+        db_index=True,
+        verbose_name='تاریخ انقضا',
+    )
+    revoked_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='زمان ابطال',
+    )
+
+    class Meta:
+        verbose_name = 'مجوز نمایش نتیجه پرداخت'
+        verbose_name_plural = 'مجوزهای نمایش نتیجه پرداخت'
+        ordering = ['-created_at']
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(session__isnull=False, direct_payment__isnull=True)
+                    | models.Q(session__isnull=True, direct_payment__isnull=False)
+                ),
+                name='prg_one_target',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['session', 'expires_at'], name='prg_session_exp_idx'),
+            models.Index(fields=['direct_payment', 'expires_at'], name='prg_direct_exp_idx'),
+        ]
+
+    def __str__(self):
+        return f'PaymentResultGrant #{self.pk}'
+
+    @property
+    def is_active(self):
+        return self.revoked_at is None and self.expires_at > timezone.now()
+
+    def revoke(self):
+        if self.revoked_at is None:
+            self.revoked_at = timezone.now()
+            self.save(update_fields=['revoked_at'])
+
+    @classmethod
+    def issue_for_session(cls, session):
+        return cls.objects.create(session=session)
+
+    @classmethod
+    def issue_for_direct_payment(cls, direct_payment):
+        return cls.objects.create(direct_payment=direct_payment)
+
+    @classmethod
+    def resolve(cls, request, *, session=None, direct_payment=None):
+        """
+        Return an active grant matching exactly one target and one of the tokens
+        held in the visitor's session.
+
+        Grants are resolved exclusively from the server-side session. Query
+        string tokens are intentionally not accepted: result URLs are never
+        generated with a grant token, so accepting ``?grant=`` would only add a
+        URL-based token leakage surface (browser history, logs, referrers).
+        """
+        if not getattr(settings, 'PAYMENT_RESULT_GRANT_ENABLED', True):
+            return None
+        if (session is None) == (direct_payment is None):
+            return None
+
+        tokens = request.session.get('payment_result_grants') or []
+        if isinstance(tokens, str):
+            tokens = [tokens]
+        candidates = {str(token) for token in tokens if token}
+        if not candidates:
+            return None
+
+        grants = cls.objects.filter(
+            token__in=candidates,
+            expires_at__gt=timezone.now(),
+            revoked_at__isnull=True,
+        )
+        if session is not None:
+            grants = grants.filter(session=session)
+        else:
+            grants = grants.filter(direct_payment=direct_payment)
+        return grants.first()
+
 

@@ -38,11 +38,12 @@ class CustomUserAdmin(BaseUserAdmin):
 
 @admin.register(OTPCode)
 class OTPCodeAdmin(admin.ModelAdmin):
-    """تنظیمات پنل ادمین برای کدهای OTP"""
-    list_display = ('phone_number', 'code', 'created_at', 'expires_at', 'is_used')
+    """تنظیمات پنل ادمین برای کدهای OTP؛ کد تأیید هرگز نمایش داده نمی‌شود."""
+    list_display = ('phone_number', 'created_at', 'expires_at', 'is_used')
     list_filter = ('is_used', 'created_at')
     search_fields = ('phone_number',)
-    readonly_fields = ('phone_number', 'code', 'created_at', 'expires_at')
+    readonly_fields = ('phone_number', 'created_at', 'expires_at')
+    exclude = ('code',)
     ordering = ('-created_at',)
 
 

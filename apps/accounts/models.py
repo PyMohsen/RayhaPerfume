@@ -84,6 +84,14 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
         return self.phone_number
 
 
+def mask_phone_number(phone_number):
+    """Mask a phone number before it is written to logs or string representations."""
+    value = str(phone_number or '')
+    if len(value) <= 4:
+        return '*' * len(value)
+    return f'{"*" * (len(value) - 4)}{value[-4:]}'
+
+
 class OTPCode(models.Model):
     """
     مدل کد یکبار مصرف (OTP)
@@ -115,7 +123,7 @@ class OTPCode(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f'{self.phone_number} - {self.code}'
+        return f'کد تأیید #{self.pk}'
 
     def save(self, *args, **kwargs):
         if not self.code:
@@ -169,11 +177,13 @@ class OTPCode(models.Model):
         from django.conf import settings
 
         logger = logging.getLogger(__name__)
+        masked_phone = mask_phone_number(phone_number)
 
-        # چاپ در کنسول برای توسعه و دیباگ
-        print(f'\n{"="*40}')
-        print(f'  OTP Code for {phone_number}: {code}')
-        print(f'{"="*40}\n')
+        # Local development only. Never print OTP values in test or production.
+        if getattr(settings, 'OTP_CONSOLE_DEBUG', False):
+            print(f'\n{"="*40}')
+            print(f'  OTP Code for {masked_phone}: {code}')
+            print(f'{"="*40}\n')
 
         api_key = getattr(settings, 'SMS_API_KEY', '')
         template_id = getattr(settings, 'SMS_TEMPLATE_ID', '')
@@ -204,19 +214,19 @@ class OTPCode(models.Model):
             response_json = response.json()
             
             if response.status_code == 200 and response_json.get('status') == 1:
-                logger.info(f"کد تأیید با موفقیت به شماره {phone_number} ارسال شد. شناسه پیام: {response_json.get('data')}")
+                logger.info(f"کد تأیید با موفقیت به شماره {masked_phone} ارسال شد. شناسه پیام: {response_json.get('data')}")
                 return True
             else:
                 logger.error(
-                    f"خطا در ارسال پیامک به شماره {phone_number}. "
+                    f"خطا در ارسال پیامک به شماره {masked_phone}. "
                     f"کد وضعیت: {response.status_code}، پاسخ سرور: {response_json}"
                 )
                 return False
         except requests.exceptions.RequestException as e:
-            logger.error(f"خطای شبکه در ارسال پیامک به شماره {phone_number}: {str(e)}")
+            logger.error(f"خطای شبکه در ارسال پیامک به شماره {masked_phone}: {str(e)}")
             return False
         except Exception as e:
-            logger.error(f"خطای غیرمنتظره در ارسال پیامک به شماره {phone_number}: {str(e)}")
+            logger.error(f"خطای غیرمنتظره در ارسال پیامک به شماره {masked_phone}: {str(e)}")
             return False
 
 

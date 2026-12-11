@@ -20,6 +20,25 @@ from .models import CustomUser, OTPCode, UserAddress
 from apps.orders.eitaayar import notify_admin_new_user
 
 
+def _safe_next_url(request, candidate):
+    """Return a same-host redirect target or None for external/malformed values."""
+    if not candidate or not isinstance(candidate, str):
+        return None
+    candidate = candidate.strip()
+    if not candidate or '\x00' in candidate or '\r' in candidate or '\n' in candidate:
+        return None
+    # Browsers may interpret backslashes as path separators; reject them outright.
+    if '\\' in candidate:
+        return None
+    if not url_has_allowed_host_and_scheme(
+        url=candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return None
+    return candidate
+
+
 @ratelimit(key='ip', rate='10/m', method='POST', block=True)
 def login_view(request):
     """صفحه ورود با شماره موبایل"""
@@ -48,21 +67,26 @@ def login_view(request):
             # ذخیره شماره در session
             request.session['otp_phone'] = phone_number
 
-            # ذخیره آدرس بعدی در session
-            next_url = request.GET.get('next')
-            if next_url:
-                request.session['next'] = next_url
+            # ذخیره آدرس بعدی در session (فقط مقصدهای امن و هم‌دامنه)
+            next_param = request.GET.get('next')
+            if next_param is not None:
+                next_url = _safe_next_url(request, next_param)
+                if next_url:
+                    request.session['next'] = next_url
+                else:
+                    request.session.pop('next', None)
+            # If the POST target does not carry ?next=, keep the value stored on GET.
 
             messages.success(request, f'کد تأیید به شماره {phone_number} ارسال شد.')
             return redirect('accounts:verify_otp')
     else:
         form = PhoneLoginForm()
         # در درخواست GET، اگر پارامتر next وجود داشت، در session ذخیره می‌کنیم
-        next_url = request.GET.get('next')
+        next_url = _safe_next_url(request, request.GET.get('next'))
         if next_url:
             request.session['next'] = next_url
         else:
-            # اگر پارامتر next وجود نداشت، next قبلی را پاک می‌کنیم تا تداخل ایجاد نشود
+            # اگر پارامتر next وجود نداشت یا نامعتبر بود، next قبلی را پاک می‌کنیم
             request.session.pop('next', None)
 
     return render(request, 'accounts/login.html', {'form': form})
@@ -116,8 +140,8 @@ def verify_otp_view(request):
                     else:
                         messages.success(request, f'خوش آمدید {user.full_name}!')
                         # بازگشت به صفحه قبلی یا صفحه اصلی
-                        next_url = request.session.pop('next', None) or 'core:home'
-                        return redirect(next_url)
+                        next_url = _safe_next_url(request, request.session.pop('next', None))
+                        return redirect(next_url or 'core:home')
             else:
                 if otp and otp.is_expired:
                     messages.error(request, 'کد تأیید منقضی شده است. لطفاً دوباره تلاش کنید.')
@@ -163,8 +187,8 @@ def complete_profile_view(request):
         if form.is_valid():
             form.save()
             messages.success(request, 'اطلاعات شما با موفقیت ذخیره شد.')
-            next_url = request.session.pop('next', None) or 'core:home'
-            return redirect(next_url)
+            next_url = _safe_next_url(request, request.session.pop('next', None))
+            return redirect(next_url or 'core:home')
     else:
         form = ProfileCompleteForm(instance=request.user)
 

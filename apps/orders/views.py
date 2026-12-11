@@ -1,10 +1,10 @@
 from datetime import timedelta
 import logging
 import time
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login as auth_login
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.db import transaction
@@ -22,7 +22,14 @@ from apps.accounts.models import UserAddress
 from apps.accounts.forms import UserAddressForm, IRAN_PROVINCES_CITIES
 from apps.cart.cart import Cart
 from apps.products.models import PerfumeVariant
-from .models import Order, OrderItem, CouponCode, PaymentSession, DirectPayment
+from .models import (
+    Order,
+    OrderItem,
+    CouponCode,
+    PaymentSession,
+    DirectPayment,
+    PaymentResultGrant,
+)
 from .forms import OrderReturnForm, DirectPaymentForm
 from .sep import SepPaymentService
 from .snapppay import SnappPayError, SnappPayService, SnappPayTerminalError, SnappPayTimeoutError
@@ -38,6 +45,82 @@ from .eitaayar import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _remember_result_grant(request, grant):
+    """Keep every live result grant in the visitor session, one per checkout tab."""
+    tokens = request.session.get('payment_result_grants')
+    if not isinstance(tokens, list):
+        tokens = []
+    token = str(grant.token)
+    if token not in tokens:
+        tokens.append(token)
+    request.session['payment_result_grants'] = tokens[-20:]
+
+
+def _result_login_redirect(request):
+    login_url = reverse('accounts:login')
+    return redirect(f'{login_url}?{urlencode({"next": request.get_full_path()})}')
+
+
+def _order_result_status(order):
+    if order.status in (Order.Status.PROCESSING, Order.Status.SHIPPED, Order.Status.DELIVERED):
+        return 'success'
+    return 'failed'
+
+
+def _limited_order_result(order):
+    """Only the fields an anonymous grant may reveal about an order payment."""
+    return {
+        'status': _order_result_status(order),
+        'reference': order.order_number,
+        'amount': order.final_price,
+        'method': order.get_payment_method_display(),
+        'paid_at': order.paid_at,
+    }
+
+
+def _limited_session_result(payment_session):
+    """Only the fields an anonymous grant may reveal about a pending session."""
+    if payment_session.status == PaymentSession.Status.COMPLETED:
+        status = 'success'
+    elif payment_session.status == PaymentSession.Status.PENDING:
+        status = 'pending'
+    else:
+        status = 'failed'
+    payment_order = payment_session.order
+    return {
+        'status': status,
+        'reference': payment_session.session_key,
+        'amount': payment_session.final_price,
+        'method': payment_session.get_payment_method_display(),
+        'paid_at': payment_order.paid_at if payment_order else None,
+    }
+
+
+def _limited_direct_payment_result(payment):
+    """Only the fields an anonymous grant may reveal about a direct payment."""
+    if payment.status == DirectPayment.Status.COMPLETED:
+        status = 'success'
+    elif payment.status == DirectPayment.Status.PENDING:
+        status = 'pending'
+    else:
+        status = 'failed'
+    return {
+        'status': status,
+        'reference': payment.tracking_number,
+        'amount': payment.amount,
+        'method': payment.get_payment_method_display(),
+        'paid_at': payment.paid_at,
+    }
+
+
+def _user_can_view_payment(user, owner_id):
+    return bool(
+        user.is_authenticated
+        and (user.is_staff or user.id == owner_id)
+    )
+
 
 
 GATEWAY_TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
@@ -651,6 +734,7 @@ def create_order_view(request):
         snapppay_transaction_id=snapppay_tx_id,
         status=PaymentSession.Status.PENDING,
     )
+    _remember_result_grant(request, PaymentResultGrant.issue_for_session(payment_session))
     request.session.pop('pending_payment_session', None)
 
     callback_url = request.build_absolute_uri(
@@ -813,9 +897,8 @@ def payment_callback_view(request):
         logger.warning('Payment session not found for callback identifier.')
         return redirect('core:home')
 
-    # بازیابی نشست کاربری در بازگشت از درگاه پرداخت جهت جلوگیری از خروج (logout) ناخواسته
-    if not request.user.is_authenticated and payment_session.user:
-        auth_login(request, payment_session.user, backend='apps.accounts.backends.PhoneBackend')
+    # Callbacks never authenticate a user. Result pages are protected by an
+    # authenticated owner/staff check or a short-lived PaymentResultGrant.
 
     # اگر سفارش این پرداخت قبلاً با موفقیت ساخته شده باشد (مثلاً رفرش یا تکرار کال‌بک)
     if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
@@ -1077,12 +1160,17 @@ def payment_failure_view(request):
         or ''
     ).strip()
 
-    if session_key and request.user.is_authenticated:
+    if session_key:
         ps = PaymentSession.objects.select_related('order').filter(
             session_key=session_key,
-            user=request.user,
         ).first()
-        if ps is not None:
+        if ps is not None and not _user_can_view_payment(request.user, ps.user_id):
+            grant = PaymentResultGrant.resolve(request, session=ps)
+            if grant is not None:
+                return render(request, 'orders/payment_result_limited.html', {
+                    'limited_result': _limited_session_result(ps),
+                })
+        elif ps is not None:
             if ps.status == PaymentSession.Status.COMPLETED and ps.order:
                 request.session.pop('pending_payment_session', None)
                 return redirect('orders:payment_result', order_number=ps.order.order_number)
@@ -1129,10 +1217,27 @@ def payment_failure_view(request):
     })
 
 
-@login_required
 def payment_result_view(request, order_number):
-    """صفحه نتیجه پرداخت موفق"""
-    order = get_object_or_404(Order, order_number=order_number, user=request.user)
+    """صفحه نتیجه پرداخت موفق؛ فقط مالک/کارکنان یا یک مجوز کوتاه‌عمر محدود"""
+    order = Order.objects.select_related('user').filter(order_number=order_number).first()
+    if order is None:
+        raise Http404
+
+    if not _user_can_view_payment(request.user, order.user_id):
+        payment_session = getattr(order, 'payment_session', None)
+        grant = (
+            PaymentResultGrant.resolve(request, session=payment_session)
+            if payment_session is not None
+            else None
+        )
+        if grant is None:
+            if not request.user.is_authenticated:
+                return _result_login_redirect(request)
+            raise Http404
+        return render(request, 'orders/payment_result_limited.html', {
+            'limited_result': _limited_order_result(order),
+        })
+
     success = order.status in [
         Order.Status.PROCESSING,
         Order.Status.SHIPPED,
@@ -1487,7 +1592,7 @@ def direct_pay_view(request):
                 snapppay_transaction_id=snapppay_tx_id,
                 status=DirectPayment.Status.PENDING,
             )
-            request.session['direct_pay_tracking'] = payment.tracking_number
+            _remember_result_grant(request, PaymentResultGrant.issue_for_direct_payment(payment))
 
             try:
                 callback_url = request.build_absolute_uri(reverse('pay_callback'))
@@ -1630,12 +1735,7 @@ def verify_and_settle_snapppay_direct_payment(payment):
 
 
 def _handle_snapppay_direct_pay_callback(request, payment, callback_data):
-    """پردازش مشترک بازگشت اسنپ‌پی برای پرداخت مستقیم"""
-    if not request.user.is_authenticated and payment.user:
-        auth_login(request, payment.user, backend='apps.accounts.backends.PhoneBackend')
-
-    request.session['direct_pay_tracking'] = payment.tracking_number
-
+    """پردازش مشترک بازگشت اسنپ‌پی برای پرداخت مستقیم (بدون ورود خودکار)"""
     if payment.status == DirectPayment.Status.COMPLETED:
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
@@ -1857,12 +1957,8 @@ def direct_pay_callback_view(request):
         logger.warning('Direct payment not found for tracking: %s', tracking_number)
         return redirect('core:home')
 
-    # بازیابی نشست کاربری و جلوگیری از لاگ‌اوت شدن در صورت حذف کوکی توسط مرورگر در بازگشت Cross-Site
-    if not request.user.is_authenticated and payment.user:
-        auth_login(request, payment.user, backend='apps.accounts.backends.PhoneBackend')
-
-    # ذخیره شناسه در سشن جهت دسترسی مجاز کاربر در صفحه نتیجه
-    request.session['direct_pay_tracking'] = payment.tracking_number
+    # Callbacks never authenticate a user or overwrite a single result token.
+    # The read-only result page relies on a scoped, expiring PaymentResultGrant.
 
     # اگر قبلاً تکمیل شده باشد
     if payment.status == DirectPayment.Status.COMPLETED:
@@ -1945,19 +2041,21 @@ def direct_pay_callback_view(request):
 
 
 def direct_pay_result_view(request, tracking_number):
-    """نمایش نتیجه پرداخت مستقیم به کاربر با بررسی امن دسترسی"""
-    payment = get_object_or_404(DirectPayment, tracking_number=tracking_number)
+    """نمایش نتیجه پرداخت مستقیم؛ مالک/کارکنان یا مجوز کوتاه‌عمر محدود"""
+    payment = get_object_or_404(
+        DirectPayment.objects.select_related('user'),
+        tracking_number=tracking_number,
+    )
 
-    # بررسی دسترسی: مالک لاگین کرده، ادمین سیستم، یا داشتن کلید امن نشست
-    is_owner = request.user.is_authenticated and payment.user == request.user
-    is_staff = request.user.is_authenticated and request.user.is_staff
-    has_session_token = request.session.get('direct_pay_tracking') == payment.tracking_number
-
-    if not (is_owner or is_staff or has_session_token):
-        if not request.user.is_authenticated:
-            from django.shortcuts import resolve_url
-            return redirect(f"{resolve_url(settings.LOGIN_URL)}?next={request.path}")
-        return redirect('core:home')
+    if not _user_can_view_payment(request.user, payment.user_id):
+        grant = PaymentResultGrant.resolve(request, direct_payment=payment)
+        if grant is None:
+            if not request.user.is_authenticated:
+                return _result_login_redirect(request)
+            return redirect('core:home')
+        return render(request, 'orders/pay_result_limited.html', {
+            'limited_result': _limited_direct_payment_result(payment),
+        })
 
     # اگر پرداخت ترب‌پی هنوز تکمیل نشده است، یک بار به صورت خودکار استعلام می‌گیریم
     if (
@@ -1997,10 +2095,13 @@ def direct_pay_result_view(request, tracking_number):
     })
 
 
+@login_required
 @require_POST
 def retry_direct_pay_torobpay_view(request, tracking_number):
     """استعلام و بررسی مجدد پرداخت ترب‌پی در صورت بروز خطای تایم‌اوت یا کندی شبکه"""
     payment = get_object_or_404(DirectPayment, tracking_number=tracking_number)
+    if not _user_can_view_payment(request.user, payment.user_id):
+        return redirect('core:home')
     if payment.payment_method != Order.PaymentMethod.TOROBPAY or not payment.torob_payment_token:
         messages.error(request, 'این پرداخت مربوط به درگاه ترب‌پی نیست.')
         return redirect('pay_result', tracking_number=payment.tracking_number)
@@ -2018,14 +2119,12 @@ def retry_direct_pay_torobpay_view(request, tracking_number):
     return redirect('pay_result', tracking_number=payment.tracking_number)
 
 
+@login_required
 @require_POST
 def retry_direct_pay_snapppay_view(request, tracking_number):
     """استعلام و بررسی مجدد پرداخت اسنپ‌پی در صورت بروز خطای تایم‌اوت یا کندی شبکه"""
     payment = get_object_or_404(DirectPayment, tracking_number=tracking_number)
-    is_owner = request.user.is_authenticated and payment.user == request.user
-    is_staff = request.user.is_authenticated and request.user.is_staff
-    has_session_token = request.session.get('direct_pay_tracking') == payment.tracking_number
-    if not (is_owner or is_staff or has_session_token):
+    if not _user_can_view_payment(request.user, payment.user_id):
         return redirect('core:home')
 
     if payment.payment_method != Order.PaymentMethod.SNAPPPAY or not payment.snapppay_payment_token:

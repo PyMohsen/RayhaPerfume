@@ -10,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.models import CustomUser, UserAddress
-from apps.orders.models import Order, OrderItem, PaymentSession, DirectPayment
+from apps.orders.models import Order, OrderItem, PaymentSession, DirectPayment, PaymentResultGrant
 from apps.products.models import Perfume, PerfumeVariant
 
 
@@ -918,16 +918,18 @@ class DirectPaymentTests(TestCase):
         self.assertContains(response, 'پرداخت با موفقیت انجام شد')
         self.assertContains(response, payment.tracking_number)
 
-        # کاربر بدون لاگین اما دارای نشست پرداخت معتبر (حالت بازگشت از درگاه)
+        # کاربر بدون لاگین اما دارای مجوز کوتاه‌عمر پرداخت (حالت بازگشت از درگاه)
         self.client.logout()
+        grant = PaymentResultGrant.issue_for_direct_payment(payment)
         session = self.client.session
-        session['direct_pay_tracking'] = payment.tracking_number
+        session['payment_result_grants'] = [grant.token]
         session.save()
         response_session = self.client.get(f'/pay/result/{payment.tracking_number}/')
         self.assertEqual(response_session.status_code, 200)
+        self.assertTemplateUsed(response_session, 'orders/pay_result_limited.html')
         self.assertContains(response_session, payment.tracking_number)
 
-        # کاربر غریبه بدون لاگین و بدون نشست پرداخت (هدایت به لاگین)
+        # کاربر غریبه بدون لاگین و بدون مجوز (هدایت به لاگین)
         self.client.session.flush()
         response_anon = self.client.get(f'/pay/result/{payment.tracking_number}/')
         self.assertEqual(response_anon.status_code, 302)
@@ -1234,8 +1236,11 @@ class SnappPayServiceTests(TestCase):
         variant = PerfumeVariant.objects.create(
             perfume=perfume, size=50, price=100000, discount_percent=10, stock=5, sku='sku-spec'
         )
-        # 2 * 100,000 = 200,000 original; item discount = 20,000; coupon = 15,000; shipping = 50,000
-        # final = 200,000 - 20,000 - 15,000 + 50,000 = 215,000 toman
+        # 2 * 100,000 = 200,000 gross toman; item discount = 20,000 -> net item
+        # amount 180,000. Product discounts are embedded in cart item amounts, so
+        # SnappPay's discountAmount is reserved for the coupon only (15,000).
+        # cart total = 180,000 + 50,000 shipping = 230,000 toman = 2,300,000 rial
+        # final = 230,000 - 15,000 = 215,000 toman = 2,150,000 rial
         ps = SimpleNamespace(
             pk=42,
             user=SimpleNamespace(phone_number='09123456789'),
@@ -1259,7 +1264,7 @@ class SnappPayServiceTests(TestCase):
 
         payload = mock_request.call_args.kwargs['json']
         self.assertEqual(payload['amount'], 2150000)
-        self.assertEqual(payload['discountAmount'], 350000)
+        self.assertEqual(payload['discountAmount'], 150000)
         self.assertEqual(payload['externalSourceAmount'], 0)
         self.assertEqual(payload['mobile'], '+989123456789')
         self.assertEqual(payload['transactionId'], 'SP98765432')
@@ -1267,11 +1272,12 @@ class SnappPayServiceTests(TestCase):
         cart = payload['cartList'][0]
         self.assertEqual(cart['cartId'], 42)
         self.assertEqual(cart['shippingAmount'], 500000)
-        self.assertEqual(cart['totalAmount'], 2500000)
+        self.assertEqual(cart['totalAmount'], 2300000)
         self.assertEqual(cart['totalAmount'] - payload['discountAmount'], payload['amount'])
         self.assertEqual(cart['cartItems'][0]['id'], variant.pk)
         self.assertEqual(cart['cartItems'][0]['commissionType'], 100)
-        self.assertEqual(cart['cartItems'][0]['amount'], 1000000)
+        # Net unit price after the 10% product discount: 90,000 toman = 900,000 rial
+        self.assertEqual(cart['cartItems'][0]['amount'], 900000)
         self.assertEqual(cart['cartItems'][0]['count'], 2)
 
         # Reject non-HTTPS paymentPageUrl (open redirect / insecure scheme protection)
