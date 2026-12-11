@@ -1,0 +1,388 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load product_tags %}
+
+{% block title %}{{ article.effective_seo_title }}{% endblock %}
+{% block meta_robots %}<meta name="robots" content="{{ robots_meta|default:'index, follow' }}">{% endblock %}
+{% block meta_description %}{{ article.effective_meta_description }}{% endblock %}
+
+{% block extra_head %}
+<link rel="canonical" href="{{ canonical_url }}">
+<meta property="og:title" content="{{ article.effective_og_title }}">
+<meta property="og:description" content="{{ article.effective_og_description }}">
+<meta property="og:type" content="article">
+<meta property="og:url" content="{{ canonical_url }}">
+<meta property="article:published_time" content="{{ article.published_at|default:article.created_at|date:'c' }}">
+<meta property="article:modified_time" content="{{ article.updated_at|date:'c' }}">
+{% if article.category %}<meta property="article:section" content="{{ article.category.title }}">{% endif %}
+{% for tag in article.tags.all %}<meta property="article:tag" content="{{ tag.name }}">{% endfor %}
+{% if article.effective_og_image %}
+<meta property="og:image" content="https://{{ site_domain }}{{ article.effective_og_image.url }}">
+<meta name="twitter:image" content="https://{{ site_domain }}{{ article.effective_og_image.url }}">
+{% endif %}
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{ article.effective_og_title }}">
+<meta name="twitter:description" content="{{ article.effective_og_description }}">
+{% if schema_json %}
+<script type="application/ld+json">{{ schema_json }}</script>
+{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/magazine.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="container magazine-page">
+    {% if is_preview %}
+    <div class="article-preview-banner" role="status">
+        <span>حالت پیش‌نمایش مدیر — وضعیت فعلی مقاله: <strong>{{ article.get_status_display }}</strong> (در سایت عمومی هنوز نمایش داده نمی‌شود)</span>
+        <a href="{% url 'admin:magazine_article_change' article.pk %}" class="btn btn-sm btn-primary">بازگشت به ویرایشگر</a>
+    </div>
+    {% endif %}
+
+    <!-- 1. Breadcrumb -->
+    <nav class="breadcrumb" aria-label="مسیر صفحه">
+        <a href="{% url 'core:home' %}">خانه</a>
+        <span class="breadcrumb-sep">›</span>
+        <a href="{% url 'magazine:home' %}">مجله عطر</a>
+        {% if article.category %}
+        <span class="breadcrumb-sep">›</span>
+        <a href="{{ article.category.get_absolute_url }}">{{ article.category.title }}</a>
+        {% endif %}
+        <span class="breadcrumb-sep">›</span>
+        <span class="breadcrumb-current">{{ article.title }}</span>
+    </nav>
+
+    <!-- Article Header Card -->
+    <header class="article-header-card">
+        <div class="article-header-top">
+            <div>
+                {% if article.category %}
+                <a href="{{ article.category.get_absolute_url }}" class="mag-badge-soft mag-badge-gold">{{ article.category.title }}</a>
+                {% endif %}
+                {% if article.is_featured %}
+                <span class="mag-badge-soft">مقاله ویژه</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- 2. H1 Title -->
+        <h1 class="article-title">{{ article.title }}</h1>
+
+        <!-- 3. Summary / Excerpt -->
+        {% if article.excerpt %}
+        <p class="article-excerpt">{{ article.excerpt }}</p>
+        {% endif %}
+
+        <!-- 5, 6, 7, 8. Meta Bar: Author, Publish & Update Date, Reading Time, Views + Like/Bookmark -->
+        <div class="article-meta-bar">
+            <div class="article-meta-items">
+                <span class="article-meta-item">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
+                    </svg>
+                    {% if article.author %}
+                    <a href="{{ article.author.get_absolute_url }}"><strong>{{ article.author.name }}</strong></a>
+                    {% else %}
+                    <strong>تحریریه عطر رایحا</strong>
+                    {% endif %}
+                </span>
+
+                <span class="article-meta-item">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
+                    </svg>
+                    <span>انتشار: {{ article.published_at|default:article.created_at|jalali_date }}</span>
+                </span>
+
+                <span class="article-meta-item">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                    </svg>
+                    <span>به‌روزرسانی: {{ article.updated_at|jalali_date }}</span>
+                </span>
+
+                <span class="article-meta-item">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                    <span>{{ article.reading_time|persian_digits }} دقیقه مطالعه</span>
+                </span>
+
+                <span class="article-meta-item">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
+                    </svg>
+                    <span>{{ article.views_count|persian_digits }} بازدید</span>
+                </span>
+            </div>
+
+            {% if not is_preview %}
+            <div class="article-action-pills">
+                <button type="button"
+                        id="article-like-btn"
+                        class="article-pill-btn {% if is_liked %}is-active{% endif %}"
+                        data-url="{% url 'magazine:toggle_like' slug=article.slug %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if is_liked %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
+                    </svg>
+                    <span class="article-like-count">{{ likes_count|persian_digits }}</span>
+                </button>
+
+                <button type="button"
+                        id="article-bookmark-btn"
+                        class="article-pill-btn {% if is_bookmarked %}is-active{% endif %}"
+                        data-url="{% url 'magazine:toggle_bookmark' slug=article.slug %}">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if is_bookmarked %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+                    </svg>
+                    <span class="bookmark-label">{% if is_bookmarked %}ذخیره‌شده{% else %}ذخیره مقاله{% endif %}</span>
+                </button>
+            </div>
+            {% endif %}
+        </div>
+    </header>
+
+    <!-- 4. Featured Image -->
+    {% if article.featured_image %}
+    <figure class="article-hero-figure">
+        <img src="{{ article.featured_image.url }}"
+             alt="{{ article.effective_featured_alt }}"
+             {% if article.featured_image_width and article.featured_image_height %}width="{{ article.featured_image_width }}" height="{{ article.featured_image_height }}"{% endif %}
+             fetchpriority="high">
+    </figure>
+    {% endif %}
+
+    <!-- 9 & 10. Table of Contents + Main Content -->
+    <div class="article-reading-layout {% if not toc_items %}article-reading-layout--no-toc{% endif %}">
+        {% if toc_items %}
+        <aside class="article-toc-aside" aria-label="فهرست مطالب مقاله">
+            <div class="article-toc-card">
+                <h2 class="article-toc-title">
+                    <span>فهرست مطالب</span>
+                    <span class="mag-badge-soft">{{ toc_items|length|persian_digits }} بخش</span>
+                </h2>
+                <nav aria-label="سرفصل‌های مقاله">
+                    <ul class="article-toc-list">
+                        {% for item in toc_items %}
+                        <li>
+                            <a href="#{{ item.id }}" class="article-toc-link level-{{ item.level }}">{{ item.text }}</a>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </nav>
+            </div>
+        </aside>
+        {% endif %}
+
+        <div>
+            {% if toc_items %}
+            <div class="article-toc-mobile" id="article-toc-mobile">
+                <button type="button" class="article-toc-mobile-btn" id="article-toc-mobile-toggle" aria-expanded="false">
+                    <span>فهرست مطالب مقاله ({{ toc_items|length|persian_digits }} عنوان)</span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
+                <div class="article-toc-mobile-body">
+                    <ul class="article-toc-list">
+                        {% for item in toc_items %}
+                        <li>
+                            <a href="#{{ item.id }}" class="article-toc-link level-{{ item.level }}">{{ item.text }}</a>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+            {% endif %}
+
+            <article class="article-paper">
+                <div class="article-prose">
+                    {{ rendered_content }}
+                </div>
+
+                {% if article.tags.all %}
+                <div style="margin-top: 2rem; padding-top: 1.25rem; border-top: 1px solid var(--gray-100); display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                    <span style="font-size: 0.85rem; font-weight: 800; color: var(--gray-600);">برچسب‌ها:</span>
+                    {% for tag in article.tags.all %}
+                    <a href="{{ tag.get_absolute_url }}" class="mag-tag-chip"># {{ tag.name }}</a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </article>
+
+            <!-- 11. Sources & References -->
+            {% if sources %}
+            <section class="article-subcard" aria-labelledby="article-sources-heading">
+                <h2 id="article-sources-heading" class="article-subcard-title">منابع و مراجع</h2>
+                <ol class="article-sources-list">
+                    {% for src in sources %}
+                    <li>
+                        <span>{{ forloop.counter|persian_digits }}.</span>
+                        {% if src.url %}
+                        <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer nofollow">{{ src.title }}</a>
+                        {% else %}
+                        <span>{{ src.title }}</span>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ol>
+            </section>
+            {% endif %}
+
+            <!-- 14. Social Sharing & Copy Link -->
+            <section class="article-subcard" aria-label="اشتراک‌گذاری مقاله">
+                <div class="article-share-row">
+                    <div>
+                        <strong style="color: var(--primary-dark); display: block;">این مقاله برای شما مفید بود؟</strong>
+                        <span style="font-size: 0.84rem; color: var(--gray-500);">آن را با علاقه‌مندان عطر و ادکلن به اشتراک بگذارید.</span>
+                    </div>
+                    <div class="article-share-buttons">
+                        <a href="https://t.me/share/url?url={{ article_full_url|urlencode }}&text={{ article.title|urlencode }}" target="_blank" rel="noopener noreferrer" class="article-share-btn">تلگرام</a>
+                        <a href="https://eitaa.com/share/url?url={{ article_full_url|urlencode }}&text={{ article.title|urlencode }}" target="_blank" rel="noopener noreferrer" class="article-share-btn">ایتا</a>
+                        <a href="https://wa.me/?text={{ article.title|urlencode }}%20{{ article_full_url|urlencode }}" target="_blank" rel="noopener noreferrer" class="article-share-btn">واتساپ</a>
+                        <a href="https://twitter.com/intent/tweet?url={{ article_full_url|urlencode }}&text={{ article.title|urlencode }}" target="_blank" rel="noopener noreferrer" class="article-share-btn">X / توییتر</a>
+                        <a href="https://www.linkedin.com/sharing/share-offsite/?url={{ article_full_url|urlencode }}" target="_blank" rel="noopener noreferrer" class="article-share-btn">لینکدین</a>
+                        <button type="button" id="article-copy-link-btn" class="article-share-btn" data-url="{{ article_full_url }}">
+                            <span class="copy-link-label">کپی لینک</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Author Bio Card -->
+            {% if article.author %}
+            <section class="article-subcard" aria-label="درباره نویسنده">
+                <div class="article-author-box">
+                    {% if article.author.avatar %}
+                    <img src="{{ article.author.avatar.url }}" alt="{{ article.author.name }}" class="article-author-avatar" width="72" height="72" loading="lazy">
+                    {% else %}
+                    <div class="article-author-avatar" aria-hidden="true">{{ article.author.name|first }}</div>
+                    {% endif %}
+                    <div style="flex: 1; min-width: 0;">
+                        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 4px;">
+                            <h3 style="font-size: 1.05rem; font-weight: 800; color: var(--primary-dark);">
+                                <a href="{{ article.author.get_absolute_url }}">{{ article.author.name }}</a>
+                            </h3>
+                            {% if article.author.role_title %}
+                            <span class="mag-badge-soft mag-badge-gold">{{ article.author.role_title }}</span>
+                            {% endif %}
+                        </div>
+                        {% if article.author.bio %}
+                        <p style="font-size: 0.9rem; color: var(--gray-600); line-height: 1.8;">{{ article.author.bio }}</p>
+                        {% endif %}
+                        <a href="{{ article.author.get_absolute_url }}" style="display: inline-block; margin-top: 8px; font-size: 0.85rem; font-weight: 700;">
+                            مشاهده همه مقالات این نویسنده ←
+                        </a>
+                    </div>
+                </div>
+            </section>
+            {% endif %}
+
+            <!-- Comments Section -->
+            {% if article.allow_comments and not is_preview %}
+            <section class="article-subcard" id="comments" aria-labelledby="comments-heading">
+                <h2 id="comments-heading" class="article-subcard-title">
+                    دیدگاه کاربران
+                    {% if comments_count %}<span class="mag-badge-soft">{{ comments_count|persian_digits }}</span>{% endif %}
+                </h2>
+
+                <form action="{% url 'magazine:add_comment' slug=article.slug %}" method="POST" style="margin-bottom: 2rem;">
+                    {% csrf_token %}
+                    {% if not user.is_authenticated %}
+                    <div class="form-group">
+                        <label for="{{ comment_form.author_name.id_for_label }}">نام شما</label>
+                        {{ comment_form.author_name }}
+                    </div>
+                    {% endif %}
+                    <div class="form-group">
+                        <label for="{{ comment_form.body.id_for_label }}">متن دیدگاه</label>
+                        {{ comment_form.body }}
+                    </div>
+                    <button type="submit" class="btn btn-primary">ارسال دیدگاه</button>
+                </form>
+
+                {% if comments %}
+                    {% for comment in comments %}
+                    <div class="mag-comment-card" id="comment-{{ comment.pk }}">
+                        <div class="mag-comment-header">
+                            <span class="mag-comment-author">{{ comment.display_name }}</span>
+                            <span class="mag-comment-date">{{ comment.created_at|jalali_date }}</span>
+                        </div>
+                        <div class="mag-comment-body">{{ comment.body|linebreaksbr }}</div>
+                        <div style="margin-top: 8px;">
+                            <button type="button" class="btn btn-sm btn-outline mag-reply-toggle" data-comment-id="{{ comment.pk }}">پاسخ</button>
+                        </div>
+
+                        <div class="mag-reply-form-box" id="mag-reply-form-{{ comment.pk }}" style="display:none; margin-top: 12px;">
+                            <form action="{% url 'magazine:add_comment' slug=article.slug %}" method="POST">
+                                {% csrf_token %}
+                                <input type="hidden" name="parent_id" value="{{ comment.pk }}">
+                                {% if not user.is_authenticated %}
+                                <div class="form-group">
+                                    <input type="text" name="author_name" class="form-input" placeholder="نام شما" required maxlength="120">
+                                </div>
+                                {% endif %}
+                                <div class="form-group">
+                                    <textarea name="body" rows="3" class="form-input" placeholder="پاسخ شما..." required maxlength="1500"></textarea>
+                                </div>
+                                <div style="display:flex; gap:8px;">
+                                    <button type="submit" class="btn btn-sm btn-primary">ثبت پاسخ</button>
+                                    <button type="button" class="btn btn-sm btn-outline mag-reply-cancel" data-comment-id="{{ comment.pk }}">انصراف</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        {% for reply in comment.replies.all %}
+                        <div class="mag-comment-reply">
+                            <div class="mag-comment-header">
+                                <span class="mag-comment-author">{{ reply.display_name }}</span>
+                                <span class="mag-comment-date">{{ reply.created_at|jalali_date }}</span>
+                            </div>
+                            <div class="mag-comment-body">{{ reply.body|linebreaksbr }}</div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                    {% endfor %}
+                {% else %}
+                    <p style="color: var(--gray-500); font-size: 0.9rem;">هنوز دیدگاهی ثبت نشده است. اولین نفری باشید که نظر می‌دهید!</p>
+                {% endif %}
+            </section>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- 13. Perfumes Introduced in the Article -->
+    {% if article_perfumes %}
+    <section class="mag-section" style="margin-top: 3.5rem;" aria-labelledby="article-perfumes-heading">
+        <div class="mag-section-header">
+            <h2 id="article-perfumes-heading" class="mag-section-title">عطرهای معرفی‌شده در این مقاله</h2>
+            <a href="{% url 'products:list' %}" class="mag-section-link">مشاهده همه عطرها</a>
+        </div>
+        <div class="products-grid">
+            {% for perfume in article_perfumes %}
+            {% include 'partials/_product_card.html' with perfume=perfume %}
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- 12. Related Articles -->
+    {% if related_articles %}
+    <section class="mag-section" style="margin-top: 3.5rem;" aria-labelledby="related-articles-heading">
+        <div class="mag-section-header">
+            <h2 id="related-articles-heading" class="mag-section-title">مقالات مرتبط</h2>
+            <a href="{% url 'magazine:home' %}" class="mag-section-link">صفحه اصلی مجله</a>
+        </div>
+        <div class="mag-articles-grid mag-articles-grid--three">
+            {% for rel in related_articles|slice:":3" %}
+            {% include 'magazine/partials/_article_card.html' with article=rel %}
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/magazine.js' %}"></script>
+{% endblock %}

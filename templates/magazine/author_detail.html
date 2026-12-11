@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load product_tags %}
+
+{% block title %}مقالات {{ author.name }} | مجله عطر رایحا{% endblock %}
+{% block meta_robots %}<meta name="robots" content="{{ robots_meta|default:'index, follow' }}">{% endblock %}
+{% block meta_description %}{{ author.bio|default:'مطالعه مقالات تخصصی نوشته شده توسط نویسنده در مجله عطر رایحا.'|truncatechars:155 }}{% endblock %}
+
+{% block extra_head %}
+<link rel="canonical" href="{{ canonical_url }}">
+{% if prev_url %}<link rel="prev" href="{{ prev_url }}">{% endif %}
+{% if next_url %}<link rel="next" href="{{ next_url }}">{% endif %}
+{% if schema_json %}
+<script type="application/ld+json">{{ schema_json }}</script>
+{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/magazine.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="container magazine-page">
+    <nav class="breadcrumb" aria-label="مسیر صفحه">
+        <a href="{% url 'core:home' %}">خانه</a>
+        <span class="breadcrumb-sep">›</span>
+        <a href="{% url 'magazine:home' %}">مجله عطر</a>
+        <span class="breadcrumb-sep">›</span>
+        <span class="breadcrumb-current">{{ author.name }}</span>
+    </nav>
+
+    <section class="article-header-card">
+        <div class="article-author-box">
+            {% if author.avatar %}
+            <img src="{{ author.avatar.url }}" alt="{{ author.name }}" class="article-author-avatar" width="84" height="84" style="width:84px;height:84px;">
+            {% else %}
+            <div class="article-author-avatar" style="width:84px;height:84px;" aria-hidden="true">{{ author.name|first }}</div>
+            {% endif %}
+            <div>
+                <h1 class="article-title" style="margin-bottom: 6px; font-size: clamp(1.4rem, 2.5vw, 1.95rem);">{{ author.name }}</h1>
+                {% if author.role_title %}
+                <span class="mag-badge-soft mag-badge-gold" style="margin-bottom: 10px;">{{ author.role_title }}</span>
+                {% endif %}
+                {% if author.bio %}
+                <p style="color: var(--gray-600); line-height: 1.9;">{{ author.bio }}</p>
+                {% endif %}
+                <p style="margin-top: 8px; font-size: 0.85rem; color: var(--gray-500);">{{ total_count|persian_digits }} مقاله منتشرشده</p>
+            </div>
+        </div>
+    </section>
+
+    <div class="mag-main-layout">
+        <section>
+            {% if articles %}
+            <div class="mag-articles-grid">
+                {% for article in articles %}
+                {% include 'magazine/partials/_article_card.html' with article=article %}
+                {% endfor %}
+            </div>
+            {% include 'magazine/partials/_pagination.html' %}
+            {% else %}
+            <div class="empty-state">
+                <h3>هنوز مقاله‌ای توسط این نویسنده منتشر نشده است</h3>
+                <a href="{% url 'magazine:home' %}" class="btn btn-primary">بازگشت به مجله عطر</a>
+            </div>
+            {% endif %}
+        </section>
+
+        {% include 'magazine/partials/_sidebar.html' %}
+    </div>
+</div>
+{% endblock %}

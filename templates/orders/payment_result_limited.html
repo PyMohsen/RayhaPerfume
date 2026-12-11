@@ -1,0 +1,32 @@
+{% extends 'base.html' %}
+{% load product_tags %}
+{% block title %}نتیجه پرداخت{% endblock %}
+{% block content %}
+<div class="container">
+    <div class="payment-result {% if limited_result.status == 'success' %}success{% elif limited_result.status == 'pending' %}pending{% else %}failed{% endif %}">
+        {% if limited_result.status == 'success' %}
+        <h1>پرداخت موفق</h1>
+        <p class="result-message">پرداخت شما با موفقیت ثبت شد.</p>
+        {% elif limited_result.status == 'pending' %}
+        <h1>در حال بررسی وضعیت پرداخت</h1>
+        <p class="result-message">پاسخ نهایی درگاه هنوز دریافت نشده است.</p>
+        {% else %}
+        <h1>پرداخت ناموفق</h1>
+        <p class="result-message">پرداخت انجام نشد یا توسط کاربر لغو گردید.</p>
+        {% endif %}
+
+        <div class="result-details">
+            <p>شناسه پرداخت: <strong style="font-family: monospace; direction: ltr;">{{ limited_result.reference }}</strong></p>
+            <p>مبلغ: <strong>{{ limited_result.amount|price_format }} تومان</strong></p>
+            <p>روش پرداخت: <strong>{{ limited_result.method }}</strong></p>
+            {% if limited_result.paid_at %}
+            <p>زمان پرداخت: <strong>{{ limited_result.paid_at|date:"Y/m/d H:i" }}</strong></p>
+            {% endif %}
+        </div>
+
+        <p class="result-message">برای مشاهده جزئیات کامل، وارد حساب کاربری خود شوید.</p>
+        <a href="{% url 'accounts:login' %}" class="btn btn-primary">ورود به حساب کاربری</a>
+        <a href="{% url 'core:home' %}" class="btn btn-outline">بازگشت به صفحه اصلی</a>
+    </div>
+</div>
+{% endblock %}

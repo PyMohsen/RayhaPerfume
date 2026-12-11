@@ -1,0 +1,197 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load product_tags %}
+
+{% block title %}مجله عطر رایحا | راهنما و دنیای عطر و ادکلن{% endblock %}
+{% block meta_robots %}<meta name="robots" content="{{ robots_meta|default:'index, follow' }}">{% endblock %}
+{% block meta_description %}مجله عطر رایحا؛ مرجع تخصصی مقالات عطر و ادکلن، رایحه‌شناسی، راهنمای خرید عطر اصل، بررسی نت‌ها و پیشنهادهای فصلی.{% endblock %}
+
+{% block extra_head %}
+<link rel="canonical" href="{{ canonical_url }}">
+{% if prev_url %}<link rel="prev" href="{{ prev_url }}">{% endif %}
+{% if next_url %}<link rel="next" href="{{ next_url }}">{% endif %}
+<meta property="og:title" content="مجله عطر رایحا">
+<meta property="og:description" content="مقالات تخصصی دنیای عطر و ادکلن، رایحه‌شناسی و راهنمای خرید عطر اصل">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ canonical_url }}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="مجله عطر رایحا">
+<meta name="twitter:description" content="مقالات تخصصی دنیای عطر و ادکلن، رایحه‌شناسی و راهنمای خرید عطر اصل">
+{% if schema_json %}
+<script type="application/ld+json">{{ schema_json }}</script>
+{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/magazine.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="container magazine-page">
+    <nav class="breadcrumb" aria-label="مسیر صفحه">
+        <a href="{% url 'core:home' %}">خانه</a>
+        <span class="breadcrumb-sep">›</span>
+        {% if selected_category %}
+        <a href="{% url 'magazine:home' %}">مجله عطر</a>
+        <span class="breadcrumb-sep">›</span>
+        <span class="breadcrumb-current">{{ selected_category.title }}</span>
+        {% else %}
+        <span class="breadcrumb-current">مجله عطر رایحا</span>
+        {% endif %}
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="mag-hero" aria-labelledby="mag-hero-title">
+        <div class="mag-hero-eyebrow">
+            <span class="mag-hero-eyebrow-dot" aria-hidden="true"></span>
+            <span>نشریه تخصصی عطر، رایحه‌شناسی و سبک زندگی</span>
+        </div>
+        <h1 id="mag-hero-title" class="mag-hero-title">مجله عطر رایحا</h1>
+        <p class="mag-hero-desc">
+            از شناخت نت‌های اصیل و هرم بویایی تا راهنمای تخصصی خرید عطر اصل و بررسی عطرهای مطرح دنیا؛
+            در مجله عطر رایحا با نگاهی دقیق و ماندگار به دنیای رایحه‌ها قدم بگذارید.
+        </p>
+
+        <form action="{% url 'magazine:search' %}" method="GET" class="mag-search-form" role="search">
+            <input type="search" name="q" class="mag-search-input" placeholder="جستجو در مقالات، نت‌ها، برندها و راهنماها..." aria-label="جستجو در مقالات">
+            <button type="submit" class="mag-search-btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+                </svg>
+                <span>جستجو</span>
+            </button>
+        </form>
+    </section>
+
+    <!-- Categories Strip -->
+    {% if categories %}
+    <section aria-label="دسته‌بندی مقالات">
+        <div class="mag-categories-strip">
+            <a href="{% url 'magazine:home' %}" class="mag-cat-pill {% if not selected_category %}is-active{% endif %}">
+                <span>همه موضوعات</span>
+            </a>
+            {% for cat in categories %}
+            <a href="{{ cat.get_absolute_url }}" class="mag-cat-pill {% if selected_category and selected_category.pk == cat.pk %}is-active{% endif %}">
+                <span>{{ cat.title }}</span>
+                {% if cat.published_count %}
+                <span class="mag-cat-pill-count">{{ cat.published_count|persian_digits }}</span>
+                {% endif %}
+            </a>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- Featured Articles -->
+    {% if featured_articles and not selected_category and page_obj.number == 1 %}
+    <section class="mag-section" aria-labelledby="mag-featured-heading">
+        <div class="mag-section-header">
+            <h2 id="mag-featured-heading" class="mag-section-title">مقالات منتخب و ویژه</h2>
+            <a href="{% url 'magazine:article_list' %}" class="mag-section-link">
+                <span>مشاهده همه مقالات</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+            </a>
+        </div>
+
+        <div class="mag-featured-grid {% if featured_articles|length == 1 %}is-single{% endif %}">
+            {% with lead=featured_articles.0 %}
+            <article class="mag-featured-lead">
+                <a href="{{ lead.get_absolute_url }}" class="mag-featured-lead-media">
+                    {% if lead.category %}
+                    <span class="mag-card-cat-badge">{{ lead.category.title }}</span>
+                    {% endif %}
+                    {% if lead.featured_image %}
+                    <img src="{{ lead.featured_image.url }}" alt="{{ lead.effective_featured_alt }}" {% if lead.featured_image_width and lead.featured_image_height %}width="{{ lead.featured_image_width }}" height="{{ lead.featured_image_height }}"{% endif %} fetchpriority="high">
+                    {% else %}
+                    <div class="mag-card-placeholder" aria-hidden="true">
+                        <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                    </div>
+                    {% endif %}
+                </a>
+                <div class="mag-featured-lead-body">
+                    <div class="mag-card-meta-top">
+                        <span class="mag-badge-soft mag-badge-gold">مقاله ویژه سردبیر</span>
+                        <span>{{ lead.reading_time|persian_digits }} دقیقه مطالعه • {{ lead.views_count|persian_digits }} بازدید</span>
+                    </div>
+                    <h3 class="mag-card-title" style="font-size: 1.35rem;">
+                        <a href="{{ lead.get_absolute_url }}">{{ lead.title }}</a>
+                    </h3>
+                    <p class="mag-card-excerpt" style="-webkit-line-clamp: 3;">{{ lead.effective_meta_description }}</p>
+                    <div class="mag-card-footer">
+                        {% if lead.author %}
+                        <a href="{{ lead.author.get_absolute_url }}" class="mag-card-author">
+                            <span>{{ lead.author.name }}</span>
+                        </a>
+                        {% else %}
+                        <span class="mag-card-author">تحریریه عطر رایحا</span>
+                        {% endif %}
+                        <span>{{ lead.published_at|default:lead.created_at|jalali_date }}</span>
+                    </div>
+                </div>
+            </article>
+            {% endwith %}
+
+            {% if featured_articles|length > 1 %}
+            <div class="mag-featured-stack">
+                {% for art in featured_articles|slice:"1:3" %}
+                <article class="mag-featured-side">
+                    <a href="{{ art.get_absolute_url }}" class="mag-featured-side-media">
+                        {% if art.category %}
+                        <span class="mag-card-cat-badge">{{ art.category.title }}</span>
+                        {% endif %}
+                        {% if art.featured_image %}
+                        <img src="{{ art.featured_image.url }}" alt="{{ art.effective_featured_alt }}" loading="lazy">
+                        {% else %}
+                        <div class="mag-card-placeholder" aria-hidden="true">
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+                        </div>
+                        {% endif %}
+                    </a>
+                    <div class="mag-featured-side-body">
+                        <h3 class="mag-card-title" style="font-size: 1rem;">
+                            <a href="{{ art.get_absolute_url }}">{{ art.title }}</a>
+                        </h3>
+                        <p class="mag-card-excerpt">{{ art.effective_meta_description }}</p>
+                        <span class="mag-mini-meta">{{ art.reading_time|persian_digits }} دقیقه مطالعه • {{ art.published_at|default:art.created_at|jalali_date }}</span>
+                    </div>
+                </article>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+
+    <!-- Main Grid: Latest Articles + Editorial Sidebar -->
+    <div class="mag-main-layout">
+        <section aria-labelledby="mag-latest-heading">
+            <div class="mag-section-header">
+                <h2 id="mag-latest-heading" class="mag-section-title">
+                    {% if selected_category %}مقالات {{ selected_category.title }}{% else %}جدیدترین مقالات{% endif %}
+                </h2>
+                <a href="{% url 'magazine:article_list' %}" class="mag-section-link">آرشیو کامل</a>
+            </div>
+
+            {% if latest_articles %}
+            <div class="mag-articles-grid">
+                {% for article in latest_articles %}
+                {% include 'magazine/partials/_article_card.html' with article=article %}
+                {% endfor %}
+            </div>
+            {% include 'magazine/partials/_pagination.html' %}
+            {% else %}
+            <div class="empty-state">
+                <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.35">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                </svg>
+                <h3>هنوز مقاله‌ای در این بخش منتشر نشده است</h3>
+                <p>به زودی مقالات تخصصی دنیای عطر و ادکلن در مجله رایحا منتشر خواهند شد.</p>
+                <a href="{% url 'products:list' %}" class="btn btn-primary">مشاهده فروشگاه عطر</a>
+            </div>
+            {% endif %}
+        </section>
+
+        {% include 'magazine/partials/_sidebar.html' %}
+    </div>
+</div>
+{% endblock %}

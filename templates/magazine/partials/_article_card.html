@@ -1,0 +1,58 @@
+{% load product_tags %}
+<article class="mag-card">
+    <a href="{{ article.get_absolute_url }}" class="mag-card-media" aria-label="{{ article.title }}">
+        {% if article.category %}
+        <span class="mag-card-cat-badge">{{ article.category.title }}</span>
+        {% endif %}
+        {% if article.featured_image %}
+        <img src="{{ article.featured_image.url }}"
+             alt="{{ article.effective_featured_alt }}"
+             {% if article.featured_image_width and article.featured_image_height %}width="{{ article.featured_image_width }}" height="{{ article.featured_image_height }}"{% endif %}
+             loading="lazy"
+             decoding="async">
+        {% else %}
+        <div class="mag-card-placeholder" aria-hidden="true">
+            <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+            </svg>
+        </div>
+        {% endif %}
+    </a>
+
+    <div class="mag-card-body">
+        <div class="mag-card-meta-top">
+            <span class="mag-badge-soft">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                </svg>
+                {{ article.reading_time|persian_digits }} دقیقه مطالعه
+            </span>
+            <span>{{ article.views_count|persian_digits }} بازدید</span>
+        </div>
+
+        <h3 class="mag-card-title">
+            <a href="{{ article.get_absolute_url }}">{{ article.title }}</a>
+        </h3>
+
+        <p class="mag-card-excerpt">{{ article.effective_meta_description }}</p>
+
+        <div class="mag-card-footer">
+            {% if article.author %}
+            <a href="{{ article.author.get_absolute_url }}" class="mag-card-author">
+                {% if article.author.avatar %}
+                <img src="{{ article.author.avatar.url }}" alt="{{ article.author.name }}" class="mag-card-author-avatar" width="24" height="24" loading="lazy">
+                {% else %}
+                <span class="mag-card-author-avatar" aria-hidden="true">{{ article.author.name|first }}</span>
+                {% endif %}
+                <span>{{ article.author.name }}</span>
+            </a>
+            {% else %}
+            <span class="mag-card-author">تحریریه عطر رایحا</span>
+            {% endif %}
+            <time datetime="{{ article.published_at|default:article.created_at|date:'c' }}">
+                {{ article.published_at|default:article.created_at|jalali_date }}
+            </time>
+        </div>
+    </div>
+</article>

@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load product_tags %}
+
+{% block title %}{{ seo_title|default:archive_title }}{% endblock %}
+{% block meta_robots %}<meta name="robots" content="{{ robots_meta|default:'index, follow' }}">{% endblock %}
+{% block meta_description %}{{ meta_description|default:archive_description }}{% endblock %}
+
+{% block extra_head %}
+<link rel="canonical" href="{{ canonical_url }}">
+{% if prev_url %}<link rel="prev" href="{{ prev_url }}">{% endif %}
+{% if next_url %}<link rel="next" href="{{ next_url }}">{% endif %}
+<meta property="og:title" content="{{ seo_title|default:archive_title }}">
+<meta property="og:description" content="{{ meta_description|default:archive_description }}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ canonical_url }}">
+{% if schema_json %}
+<script type="application/ld+json">{{ schema_json }}</script>
+{% endif %}
+{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/magazine.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="container magazine-page">
+    <nav class="breadcrumb" aria-label="مسیر صفحه">
+        <a href="{% url 'core:home' %}">خانه</a>
+        <span class="breadcrumb-sep">›</span>
+        <a href="{% url 'magazine:home' %}">مجله عطر</a>
+        <span class="breadcrumb-sep">›</span>
+        <span class="breadcrumb-current">{{ archive_title }}</span>
+    </nav>
+
+    <section class="mag-hero" style="padding: clamp(1.75rem, 4vw, 2.75rem);">
+        <h1 class="mag-hero-title" style="font-size: clamp(1.5rem, 3vw, 2.2rem);">{{ archive_title }}</h1>
+        {% if archive_description %}
+        <p class="mag-hero-desc" style="margin-bottom: var(--space-4);">{{ archive_description }}</p>
+        {% endif %}
+        <form action="{% url 'magazine:search' %}" method="GET" class="mag-search-form" role="search">
+            <input type="search" name="q" value="{{ search_query|default:'' }}" class="mag-search-input" placeholder="جستجو در مقالات مجله...">
+            <button type="submit" class="mag-search-btn">جستجو</button>
+        </form>
+    </section>
+
+    <div class="mag-main-layout">
+        <section>
+            <div class="mag-section-header">
+                <span class="mag-section-title">{{ total_count|persian_digits }} مقاله یافت شد</span>
+                {% if archive_type == 'all' %}
+                <form method="GET" action="{% url 'magazine:article_list' %}">
+                    <select name="sort" class="form-input" style="padding: 6px 14px; font-size: 13px;" onchange="this.form.submit()" aria-label="مرتب‌سازی مقالات">
+                        <option value="newest" {% if current_sort == 'newest' %}selected{% endif %}>جدیدترین</option>
+                        <option value="popular" {% if current_sort == 'popular' %}selected{% endif %}>پربازدیدترین</option>
+                        <option value="oldest" {% if current_sort == 'oldest' %}selected{% endif %}>قدیمی‌ترین</option>
+                    </select>
+                </form>
+                {% endif %}
+            </div>
+
+            {% if articles %}
+            <div class="mag-articles-grid">
+                {% for article in articles %}
+                {% include 'magazine/partials/_article_card.html' with article=article %}
+                {% endfor %}
+            </div>
+            {% include 'magazine/partials/_pagination.html' %}
+            {% else %}
+            <div class="empty-state">
+                <h3>مقاله‌ای در این بخش یافت نشد</h3>
+                <p>می‌توانید سایر دسته‌بندی‌ها را بررسی کنید یا عبارت دیگری جستجو نمایید.</p>
+                <a href="{% url 'magazine:home' %}" class="btn btn-primary">بازگشت به مجله عطر</a>
+            </div>
+            {% endif %}
+        </section>
+
+        {% include 'magazine/partials/_sidebar.html' %}
+    </div>
+</div>
+{% endblock %}

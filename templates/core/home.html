@@ -4,6 +4,11 @@
 
 {% block title %}خرید عطر و ادکلن اصل{% endblock %}
 {% block meta_description %}فروشگاه اینترنتی عطر رایحا، مرجع تخصصی خرید انواع عطر و ادکلن اصل مردانه و زنانه، دکانت و تستر اورجینال با ضمانت اصالت کالا و ارسال سریع به سراسر کشور.{% endblock %}
+{% block extra_css %}
+{% if latest_magazine_articles %}
+<link rel="stylesheet" href="{% static 'css/magazine.css' %}">
+{% endif %}
+{% endblock %}
 
 {% block content %}
 <!-- Hero Section Grid -->
@@ -138,6 +143,24 @@
                 {% include 'partials/_product_card.html' with perfume=perfume %}
             {% endfor %}
         </div>
+    </div>
+</section>
+{% endif %}
+
+{% if latest_magazine_articles %}
+<!-- Latest Articles from Rayha Magazine -->
+<section class="container home-magazine-section" aria-labelledby="home-magazine-heading">
+    <div class="home-magazine-header">
+        <div>
+            <h2 id="home-magazine-heading" class="home-magazine-title">تازه‌های مجله عطر رایحا</h2>
+            <p class="home-magazine-subtitle">راهنمای تخصصی انتخاب عطر، شناخت نت‌ها و بررسی رایحه‌ها</p>
+        </div>
+        <a href="{% url 'magazine:home' %}" class="themed-shelf-btn-all" style="border-color: var(--primary); color: var(--primary);">همه مقالات</a>
+    </div>
+    <div class="mag-articles-grid mag-articles-grid--three">
+        {% for article in latest_magazine_articles %}
+            {% include 'magazine/partials/_article_card.html' with article=article %}
+        {% endfor %}
     </div>
 </section>
 {% endif %}

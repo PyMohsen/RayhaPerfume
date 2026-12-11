@@ -1,0 +1,40 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load product_tags %}
+
+{% block title %}مقالات ذخیره‌شده{% endblock %}
+{% block meta_robots %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/magazine.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="profile-layout">
+        <aside class="profile-sidebar">
+            {% include 'partials/_profile_sidebar.html' with active_tab='bookmarks' %}
+        </aside>
+
+        <div class="profile-content">
+            <h1 class="page-title">مقالات ذخیره‌شده</h1>
+
+            {% if bookmarks %}
+            <div class="mag-articles-grid">
+                {% for bm in bookmarks %}
+                    {% if bm.article.is_visible_to_public %}
+                    {% include 'magazine/partials/_article_card.html' with article=bm.article %}
+                    {% endif %}
+                {% endfor %}
+            </div>
+            {% else %}
+            <div class="empty-state">
+                <h3>لیست مطالعه شما خالی است</h3>
+                <p>مقالاتی که در مجله عطر ذخیره کنید در این بخش نمایش داده می‌شوند.</p>
+                <a href="{% url 'magazine:home' %}" class="btn btn-primary">مشاهده مجله عطر رایحا</a>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endblock %}

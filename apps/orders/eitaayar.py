@@ -645,3 +645,40 @@ def notify_admin_new_user(user_or_id: Union[int, Any]) -> None:
     )
 
     EitaayarService().send_async(text=text, title=f'کاربر جدید {user.phone_number}')
+
+
+def notify_admin_new_magazine_comment(comment_or_id: Union[int, Any]) -> None:
+    """
+    ارسال اعلان ثبت دیدگاه جدید برای مقاله مجله به گروه ادمین (نیازمند تأیید)
+    """
+    from apps.magazine.models import ArticleComment
+
+    try:
+        if isinstance(comment_or_id, ArticleComment):
+            comment = comment_or_id
+        else:
+            comment = ArticleComment.objects.select_related('article', 'user', 'parent').get(pk=comment_or_id)
+    except Exception as exc:
+        logger.error('Could not load magazine comment %s for Eitaa notification: %s', comment_or_id, exc)
+        return
+
+    domain = _get_admin_domain()
+    protocol = 'http' if getattr(settings, 'DEBUG', False) else 'https'
+    admin_url = f'{protocol}://{domain}/admin/magazine/articlecomment/{comment.id}/change/'
+
+    reply_line = '🔁 نوع: پاسخ به دیدگاه\n' if comment.parent_id else '💬 نوع: دیدگاه اصلی\n'
+
+    text = (
+        '📰 دیدگاه جدید در مجله عطر (در انتظار تأیید)\n'
+        '━━━━━━━━━━━━━━━━━━━━\n'
+        f'📄 مقاله: {comment.article.title}\n'
+        f'👤 نویسنده دیدگاه: {comment.display_name}\n'
+        f'{reply_line}'
+        f'📅 زمان ثبت: {format_datetime_jalali(comment.created_at)}\n\n'
+        '📝 متن دیدگاه:\n'
+        f'{comment.body.strip()}\n\n'
+        '🔗 بررسی و تأیید دیدگاه در پنل مدیریت:\n'
+        f'{admin_url}'
+    )
+
+    EitaayarService().send_async(text=text, title=f'دیدگاه مجله {comment.article.title[:40]}')

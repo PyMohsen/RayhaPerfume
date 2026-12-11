@@ -1,0 +1,66 @@
+{% load product_tags %}
+<aside class="mag-sidebar" aria-label="نوار کناری مجله عطر">
+    {% if most_viewed_articles %}
+    <section class="mag-widget">
+        <h3 class="mag-widget-title">مقالات پربازدید</h3>
+        <div class="mag-mini-list">
+            {% for art in most_viewed_articles %}
+            <div class="mag-mini-item">
+                <span class="mag-mini-rank">{{ forloop.counter|persian_digits }}</span>
+                <div>
+                    <a href="{{ art.get_absolute_url }}" class="mag-mini-title">{{ art.title }}</a>
+                    <span class="mag-mini-meta">{{ art.views_count|persian_digits }} بازدید • {{ art.reading_time|persian_digits }} دقیقه</span>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if recommended_articles %}
+    <section class="mag-widget">
+        <h3 class="mag-widget-title">مقالات پیشنهادی</h3>
+        <div class="mag-mini-list">
+            {% for art in recommended_articles %}
+            <div class="mag-mini-item">
+                {% if art.featured_image %}
+                <img src="{{ art.featured_image.url }}" alt="{{ art.effective_featured_alt }}" class="mag-mini-thumb" width="60" height="48" loading="lazy">
+                {% endif %}
+                <div>
+                    <a href="{{ art.get_absolute_url }}" class="mag-mini-title">{{ art.title }}</a>
+                    <span class="mag-mini-meta">
+                        {% if art.category %}{{ art.category.title }} • {% endif %}
+                        {{ art.reading_time|persian_digits }} دقیقه
+                    </span>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if categories %}
+    <section class="mag-widget">
+        <h3 class="mag-widget-title">دسته‌بندی‌ها</h3>
+        <div class="mag-mini-list">
+            {% for cat in categories %}
+            <div class="mag-mini-item" style="justify-content: space-between; align-items: center;">
+                <a href="{{ cat.get_absolute_url }}" class="mag-mini-title" style="margin:0;">{{ cat.title }}</a>
+                <span class="mag-badge-soft">{{ cat.published_count|persian_digits }}</span>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    {% if popular_tags %}
+    <section class="mag-widget">
+        <h3 class="mag-widget-title">برچسب‌های پرکاربرد</h3>
+        <div class="mag-tags-cloud">
+            {% for tag in popular_tags %}
+            <a href="{{ tag.get_absolute_url }}" class="mag-tag-chip"># {{ tag.name }}</a>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+</aside>

@@ -12,6 +12,12 @@ from django.views.generic import RedirectView
 from django.contrib.sitemaps.views import sitemap
 from apps.core.sitemaps import StaticViewSitemap
 from apps.products.sitemaps import PerfumeSitemap
+from apps.magazine.sitemaps import (
+    ArticleSitemap,
+    MagazineCategorySitemap,
+    MagazineHomeSitemap,
+    MagazineTagSitemap,
+)
 from apps.core.views import robots_txt_view
 from apps.orders.views import direct_pay_view
 
@@ -19,6 +25,10 @@ from apps.orders.views import direct_pay_view
 sitemaps = {
     'static': StaticViewSitemap,
     'perfumes': PerfumeSitemap,
+    'magazine_home': MagazineHomeSitemap,
+    'magazine_articles': ArticleSitemap,
+    'magazine_categories': MagazineCategorySitemap,
+    'magazine_tags': MagazineTagSitemap,
 }
 
 urlpatterns = [
@@ -26,6 +36,7 @@ urlpatterns = [
     path('', include('apps.core.urls')),
     path('accounts/', include('apps.accounts.urls')),
     path('products/', include('apps.products.urls')),
+    path('magazine/', include('apps.magazine.urls')),
     path('cart/', include('apps.cart.urls')),
     path('orders/', include('apps.orders.urls')),
     path('pay/', include('apps.orders.pay_urls')),

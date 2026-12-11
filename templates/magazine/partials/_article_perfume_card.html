@@ -1,0 +1,64 @@
+{% load product_tags %}
+{% if perfume %}
+{% with primary_img=perfume.primary_image variant=perfume.display_variant|default:perfume.variant_50 %}
+<article class="mag-perfume-embed-card {% if not perfume.is_active or not perfume.is_available %}is-unavailable{% endif %}" data-perfume-id="{{ perfume.pk }}">
+    <div class="mag-embed-thumb">
+        {% if primary_img %}
+        <img src="{{ primary_img.image.url }}" alt="{{ primary_img.alt_text|default:perfume.name }}" loading="lazy" decoding="async">
+        {% else %}
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" opacity="0.35" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>
+        </svg>
+        {% endif %}
+    </div>
+
+    <div class="mag-embed-content">
+        <div class="mag-embed-top-badges">
+            <span class="mag-embed-label">معرفی محصول</span>
+            {% if not perfume.is_active %}
+            <span class="mag-embed-stock out-stock">غیرفعال در فروشگاه</span>
+            {% elif perfume.is_available %}
+            <span class="mag-embed-stock in-stock">موجود</span>
+            {% else %}
+            <span class="mag-embed-stock out-stock">ناموجود</span>
+            {% endif %}
+        </div>
+
+        <h4 class="mag-embed-title">{{ perfume.name }}</h4>
+        <p class="mag-embed-brand">برند: {{ perfume.brand }}</p>
+
+        {% if custom_note %}
+        <p class="mag-embed-desc">{{ custom_note }}</p>
+        {% elif perfume.short_description %}
+        <p class="mag-embed-desc">{{ perfume.short_description }}</p>
+        {% endif %}
+    </div>
+
+    <div class="mag-embed-side">
+        <div class="mag-embed-price-box">
+            {% if not perfume.is_active %}
+            <span class="mag-embed-stock out-stock">ناموجود / غیرفعال</span>
+            {% elif perfume.is_available and variant %}
+                {% if variant.discount_percent > 0 %}
+                <span class="mag-embed-price-orig">{{ variant.price|price_format }} تومان</span>
+                <span class="mag-embed-price-final">{{ variant.final_price|price_format }} تومان</span>
+                {% else %}
+                <span class="mag-embed-price-final">{{ variant.price|price_format }} تومان</span>
+                {% endif %}
+            {% else %}
+            <span class="mag-embed-stock out-stock">ناموجود</span>
+            {% endif %}
+        </div>
+
+        {% if perfume.is_active %}
+        <a href="{{ perfume.get_absolute_url }}" class="mag-embed-cta">
+            <span>مشاهده عطر</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m15 18-6-6 6-6"/>
+            </svg>
+        </a>
+        {% endif %}
+    </div>
+</article>
+{% endwith %}
+{% endif %}

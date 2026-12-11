@@ -1,0 +1,583 @@
+/* ============================================================
+   Rayha Perfume Magazine — Django Admin Studio & Editor Styles
+   ============================================================ */
+
+.rayha-studio-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    margin-bottom: 10px;
+    background: linear-gradient(135deg, #faf7fc 0%, #fdfaf4 100%);
+    border: 1px solid rgba(74, 44, 90, 0.16);
+    border-radius: 12px;
+    direction: rtl;
+}
+
+.rayha-studio-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.rayha-studio-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(74, 44, 90, 0.18);
+    background: #ffffff;
+    color: #321b3d;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.rayha-studio-btn:hover:not(:disabled) {
+    border-color: #cca04b;
+    background: #fdfaf3;
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(74, 44, 90, 0.08);
+}
+
+.rayha-studio-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.rayha-studio-btn--perfume {
+    background: linear-gradient(135deg, #4a2c5a 0%, #693c7d 100%);
+    color: #ffffff;
+    border-color: transparent;
+}
+
+.rayha-studio-btn--perfume:hover:not(:disabled) {
+    background: linear-gradient(135deg, #321b3d 0%, #4a2c5a 100%);
+    color: #dfbc73;
+}
+
+.rayha-studio-btn--danger {
+    color: #b91c1c;
+    border-color: rgba(185, 28, 28, 0.25);
+}
+
+.rayha-studio-btn--danger:hover:not(:disabled) {
+    background: #fef2f2;
+    border-color: #dc2626;
+}
+
+.rayha-studio-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: #6b7280;
+}
+
+.rayha-studio-slash-hint {
+    background: rgba(204, 160, 75, 0.14);
+    color: #7c581e;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-weight: 600;
+}
+
+.rayha-studio-reading-badge {
+    background: rgba(74, 44, 90, 0.08);
+    color: #4a2c5a;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-weight: 700;
+}
+
+/* ---------- Workflow Bar ---------- */
+.rayha-admin-workflow-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 18px;
+    margin: 16px 0 12px;
+    background: linear-gradient(135deg, #faf7fc 0%, #fdfaf3 100%);
+    border: 1px solid rgba(204, 160, 75, 0.35);
+    border-radius: 12px;
+    direction: rtl;
+}
+
+.rayha-workflow-hint {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 12.5px;
+    color: #4b5563;
+}
+
+.rayha-workflow-hint strong {
+    color: #321b3d;
+    font-size: 13.5px;
+}
+
+.rayha-workflow-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.rayha-admin-btn {
+    padding: 8px 16px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: all 0.2s ease;
+}
+
+.rayha-admin-btn--primary {
+    background: #4a2c5a;
+    color: #ffffff;
+}
+
+.rayha-admin-btn--primary:hover {
+    background: #321b3d;
+}
+
+.rayha-admin-btn--secondary {
+    background: #f3f4f6;
+    color: #374151;
+    border-color: #d1d5db;
+}
+
+.rayha-admin-btn--secondary:hover {
+    background: #e5e7eb;
+}
+
+.rayha-admin-btn--outline {
+    background: #ffffff;
+    color: #4a2c5a;
+    border-color: #cca04b;
+}
+
+.rayha-admin-btn--outline:hover {
+    background: #fdfaf3;
+}
+
+/* ---------- In-Editor Custom Widget Previews ---------- */
+.rayha-editor-perfume-card {
+    margin: 14px 0;
+    border-radius: 14px;
+    border: 1px solid rgba(204, 160, 75, 0.45);
+    background: linear-gradient(135deg, #ffffff 0%, #fdfaf4 100%);
+    box-shadow: 0 6px 20px rgba(74, 44, 90, 0.08);
+    overflow: hidden;
+    direction: rtl;
+}
+
+.rayha-epc-inner {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 16px;
+}
+
+.rayha-epc-thumb {
+    width: 68px;
+    height: 68px;
+    border-radius: 10px;
+    object-fit: contain;
+    background: #ffffff;
+    border: 1px solid #f3f4f6;
+    flex-shrink: 0;
+}
+
+.rayha-epc-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.rayha-epc-badge {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #4a2c5a;
+    background: rgba(74, 44, 90, 0.08);
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-bottom: 4px;
+}
+
+.rayha-epc-title {
+    font-size: 14px;
+    font-weight: 800;
+    color: #1f2937;
+    margin-bottom: 2px;
+}
+
+.rayha-epc-meta {
+    font-size: 12px;
+    color: #6b7280;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.rayha-epc-note {
+    margin-top: 4px;
+    font-size: 12px;
+    color: #4a2c5a;
+    background: rgba(204, 160, 75, 0.12);
+    padding: 3px 8px;
+    border-radius: 6px;
+}
+
+.rayha-epc-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.rayha-widget-btn {
+    padding: 4px 10px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
+    background: #ffffff;
+    color: #374151;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.rayha-widget-btn:hover {
+    border-color: #cca04b;
+    color: #4a2c5a;
+}
+
+.rayha-widget-btn--danger {
+    color: #b91c1c;
+    border-color: #fecaca;
+}
+
+.rayha-widget-btn--danger:hover {
+    background: #fef2f2;
+    border-color: #dc2626;
+}
+
+/* Video, CTA, Media-Text Widget Previews inside Editor */
+.rayha-editor-block-widget {
+    margin: 14px 0;
+    border-radius: 12px;
+    border: 1px dashed rgba(74, 44, 90, 0.35);
+    background: #faf9fc;
+    padding: 12px 16px;
+    direction: rtl;
+}
+
+.rayha-ebw-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.rayha-ebw-body {
+    flex: 1;
+    min-width: 0;
+}
+
+.rayha-ebw-tag {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #8b5e34;
+    background: rgba(204, 160, 75, 0.16);
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-bottom: 5px;
+}
+
+.rayha-ebw-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.rayha-ebw-media-preview {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 6px;
+}
+
+.rayha-ebw-media-preview img {
+    width: 72px;
+    height: 54px;
+    object-fit: cover;
+    border-radius: 8px;
+}
+
+/* ---------- Slash Command Menu ---------- */
+.rayha-slash-menu {
+    position: fixed;
+    z-index: 99999;
+    width: 260px;
+    max-height: 320px;
+    overflow-y: auto;
+    background: #ffffff;
+    border: 1px solid rgba(74, 44, 90, 0.16);
+    border-radius: 12px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.16);
+    padding: 6px;
+    direction: rtl;
+    display: none;
+}
+
+.rayha-slash-menu.is-open {
+    display: block;
+}
+
+.rayha-slash-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    background: transparent;
+    border-radius: 8px;
+    text-align: right;
+    cursor: pointer;
+    font-size: 12.5px;
+    color: #1f2937;
+}
+
+.rayha-slash-item:hover,
+.rayha-slash-item.is-active {
+    background: #f5f0fa;
+    color: #4a2c5a;
+}
+
+.rayha-slash-item small {
+    color: #9ca3af;
+    font-size: 11px;
+}
+
+/* ---------- Modals (Perfume Picker, Video, CTA, Image+Text) ---------- */
+.rayha-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100000;
+    background: rgba(17, 24, 39, 0.58);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    direction: rtl;
+}
+
+.rayha-modal-backdrop.is-open {
+    display: flex;
+}
+
+.rayha-modal {
+    width: 100%;
+    max-width: 680px;
+    max-height: 88vh;
+    background: #ffffff;
+    border-radius: 16px;
+    box-shadow: 0 25px 60px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    color: #1f2937;
+}
+
+.rayha-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid #e5e7eb;
+    background: #faf7fc;
+}
+
+.rayha-modal-header h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 800;
+    color: #321b3d;
+}
+
+.rayha-modal-close {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid #e5e7eb;
+    background: #ffffff;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    color: #4b5563;
+}
+
+.rayha-modal-body {
+    padding: 16px 18px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.rayha-modal-field {
+    margin-bottom: 12px;
+}
+
+.rayha-modal-field label {
+    display: block;
+    font-size: 12px;
+    font-weight: 700;
+    color: #374151;
+    margin-bottom: 5px;
+}
+
+.rayha-modal-input,
+.rayha-modal-select,
+.rayha-modal-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    border: 1px solid #d1d5db;
+    border-radius: 8px;
+    font-size: 13px;
+    font-family: inherit;
+    color: #111827;
+    background: #ffffff;
+}
+
+.rayha-modal-input:focus,
+.rayha-modal-select:focus,
+.rayha-modal-textarea:focus {
+    outline: none;
+    border-color: #cca04b;
+    box-shadow: 0 0 0 2px rgba(204, 160, 75, 0.2);
+}
+
+.rayha-perfume-results {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+    max-height: 340px;
+    overflow-y: auto;
+}
+
+.rayha-perfume-option {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    background: #ffffff;
+}
+
+.rayha-perfume-option:hover,
+.rayha-perfume-option.is-selected {
+    border-color: #cca04b;
+    background: #fdfaf4;
+}
+
+.rayha-perfume-option img {
+    width: 48px;
+    height: 48px;
+    object-fit: contain;
+    border-radius: 8px;
+    background: #ffffff;
+    border: 1px solid #f3f4f6;
+}
+
+.rayha-perfume-option-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.rayha-perfume-option-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #1f2937;
+}
+
+.rayha-perfume-option-sub {
+    font-size: 11.5px;
+    color: #6b7280;
+}
+
+.rayha-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 12px 18px;
+    border-top: 1px solid #e5e7eb;
+    background: #f9fafb;
+}
+
+/* ---------- Live SEO Checker & Slug Helper ---------- */
+.rayha-slug-gen-btn {
+    margin-right: 8px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid #cca04b;
+    background: #fdfaf4;
+    color: #4a2c5a;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.rayha-seo-analyzer {
+    margin-top: 12px;
+    padding: 12px 16px;
+    background: #faf7fc;
+    border: 1px solid rgba(74, 44, 90, 0.14);
+    border-radius: 10px;
+    direction: rtl;
+}
+
+.rayha-seo-analyzer-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #321b3d;
+    margin-bottom: 8px;
+}
+
+.rayha-seo-checks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 6px 14px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.rayha-seo-check {
+    font-size: 12px;
+    color: #4b5563;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.rayha-seo-check.is-ok {
+    color: #065f46;
+}
+
+.rayha-seo-check.is-warn {
+    color: #92400e;
+}

@@ -8,6 +8,7 @@ from django.shortcuts import render, redirect
 from django.utils.safestring import mark_safe
 from django.views.decorators.clickjacking import xframe_options_exempt
 
+from apps.magazine.models import Article
 from apps.products.models import Perfume, Gender, Nature, Taste, Season
 from apps.orders.eitaayar import notify_admin_contact_message
 from .forms import ContactForm
@@ -83,6 +84,13 @@ def home_view(request):
         .distinct()[:8]
     )
 
+    # آخرین مقالات مجله عطر
+    latest_magazine_articles = list(
+        Article.objects.published()
+        .select_related('category', 'author')
+        .order_by('-published_at', '-created_at')[:3]
+    )
+
     context = {
         'sliders': sliders,
         'featured_perfumes': featured_perfumes,
@@ -95,6 +103,7 @@ def home_view(request):
         'seasons': seasons,
         'men_perfumes': men_perfumes,
         'women_perfumes': women_perfumes,
+        'latest_magazine_articles': latest_magazine_articles,
     }
     return render(request, 'core/home.html', context)
 
@@ -194,6 +203,10 @@ def robots_txt_view(request):
         "Disallow: /products/search/",
         "Disallow: /products/api/",
         "Disallow: /products/wishlist/",
+        "Disallow: /magazine/search/",
+        "Disallow: /magazine/api/",
+        "Disallow: /magazine/preview/",
+        "Disallow: /magazine/bookmarks/",
         "Disallow: /*?sort=*",
         "Disallow: /*?*next=*",
         "Allow: /",

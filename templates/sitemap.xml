@@ -18,6 +18,11 @@
 
         {% endif %}
       {% endfor %}
+    {% elif url.item.featured_image %}
+      <image:image>
+        <image:loc>https://{{ site_domain }}{{ url.item.featured_image.url }}</image:loc>
+        <image:title>{{ url.item.effective_featured_alt }}</image:title>
+      </image:image>
     {% endif %}
   </url>
 {% endfor %}
