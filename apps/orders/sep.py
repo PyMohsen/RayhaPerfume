@@ -88,6 +88,12 @@ class SepPaymentService:
             amount_matches = int(verified_amount) == int(amount) * 10
         except (TypeError, ValueError):
             amount_matches = False
+        verified_amount_rial = None
+        try:
+            verified_amount_rial = int(verified_amount)
+        except (TypeError, ValueError):
+            verified_amount_rial = None
+
         if (
             result.get('Success') is True
             and result.get('ResultCode') == 0
@@ -98,6 +104,10 @@ class SepPaymentService:
                 'success': True,
                 'ref_id': str(detail.get('RRN') or detail.get('StraceNo') or ref_num),
                 'payment_ref_num': verified_ref,
+                'amount_rial': verified_amount_rial,
+                'rrn': str(detail.get('RRN') or ''),
+                'strace_no': str(detail.get('StraceNo') or ''),
+                'raw_result': result,
             }
 
         return {

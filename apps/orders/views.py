@@ -48,6 +48,13 @@ from .eitaayar import (
     notify_admin_direct_payment,
     notify_admin_low_stock,
 )
+from .snapshot import build_canonical_snapshot_content, create_active_snapshot
+from .finalization import (
+    FinalizationConflict,
+    FinalizationEvidenceError,
+    VerifiedPaymentEvidence,
+    finalize_verified_session_payment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -166,165 +173,16 @@ def _allocate_snapppay_tx_id(*, is_direct=False):
     raise RuntimeError('Could not allocate unique SnappPay transactionId.')
 
 
-def _finalize_session_to_order(payment_session, *, order_fields, stock_error_cls=ValueError):
-    """Atomically deduct stock and materialize an Order from a verified PaymentSession."""
-    with transaction.atomic():
-        payment_session = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
-        if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
-            return payment_session.order
-
-        if payment_session.coupon_id:
-            now = timezone.now()
-            precheck_reservation = (
-                CouponReservation.objects.select_for_update()
-                .select_related('coupon')
-                .filter(
-                    coupon_id=payment_session.coupon_id,
-                    session=payment_session,
-                    status=CouponReservation.Status.RESERVED,
-                    is_accounting_authority=True,
-                    accounting_session_key=f'session:{payment_session.pk}',
-                    expires_at__gt=now,
-                )
-                .order_by('pk')
-                .first()
-            )
-            precheck_coupon = CouponCode.objects.select_for_update().get(pk=payment_session.coupon_id)
-            if precheck_reservation is None:
-                terminal_reservation = (
-                    CouponReservation.objects.select_for_update()
-                    .filter(
-                        coupon_id=payment_session.coupon_id,
-                        session=payment_session,
-                        is_accounting_authority=True,
-                        accounting_session_key=f'session:{payment_session.pk}',
-                    )
-                    .order_by('pk')
-                    .first()
-                )
-                _record_late_coupon_payment(payment_session, terminal_reservation)
-                raise LateCouponReservationPayment(
-                    'Verified payment cannot finalize because coupon reservation is missing or expired.'
-                )
-            if precheck_coupon.is_accounting_frozen:
-                raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
-            if not (precheck_coupon.valid_from <= now <= precheck_coupon.valid_to):
-                raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
-
-        for item_data in payment_session.items_data:
-            variant_id = item_data.get('variant_id')
-            qty = item_data.get('quantity', 1)
-            if variant_id:
-                variant = PerfumeVariant.objects.select_for_update().get(pk=variant_id)
-                if variant.stock < qty:
-                    raise stock_error_cls('موجودی سفارش تأییدشده کافی نیست؛ سفارش نیازمند بررسی است.')
-                variant.stock -= qty
-                variant.save(update_fields=['stock'])
-                if variant.stock <= 2:
-                    transaction.on_commit(lambda v_id=variant.id: notify_admin_low_stock(v_id))
-
-        order = Order.objects.create(
-            user=payment_session.user,
-            order_number=payment_session.session_key,
-            full_name=payment_session.full_name,
-            phone_number=payment_session.phone_number,
-            province=payment_session.province,
-            city=payment_session.city,
-            address=payment_session.address,
-            postal_code=payment_session.postal_code,
-            total_price=payment_session.total_price,
-            discount_amount=payment_session.discount_amount,
-            coupon_discount=payment_session.coupon_discount,
-            shipping_cost=payment_session.shipping_cost,
-            final_price=payment_session.final_price,
-            status=Order.Status.PROCESSING,
-            paid_at=timezone.now(),
-            coupon=payment_session.coupon,
-            note=payment_session.note,
-            **order_fields,
-        )
-
-        for item_data in payment_session.items_data:
-            variant_id = item_data.get('variant_id')
-            variant = PerfumeVariant.objects.filter(pk=variant_id).first() if variant_id else None
-            OrderItem.objects.create(
-                order=order,
-                variant=variant,
-                perfume_name=item_data.get('perfume_name', ''),
-                size=item_data.get('size', 0),
-                quantity=item_data.get('quantity', 1),
-                price=item_data.get('price', 0),
-                discount_percent=item_data.get('discount_percent', 0),
-            )
-
-        if order.coupon:
-            from apps.orders.coupon_accounting import (
-                CouponAccountingConflict,
-                CouponAccountingMismatch,
-                consume_reservation,
-            )
-
-            now = timezone.now()
-            reservation = (
-                CouponReservation.objects.select_for_update()
-                .filter(
-                    coupon=order.coupon,
-                    session=payment_session,
-                    status=CouponReservation.Status.RESERVED,
-                    is_accounting_authority=True,
-                    accounting_session_key=f'session:{payment_session.pk}',
-                    expires_at__gt=now,
-                )
-                .order_by('pk')
-                .first()
-            )
-            if reservation is None:
-                terminal_reservation = (
-                    CouponReservation.objects.select_for_update()
-                    .filter(
-                        coupon=order.coupon,
-                        session=payment_session,
-                        is_accounting_authority=True,
-                        accounting_session_key=f'session:{payment_session.pk}',
-                    )
-                    .order_by('pk')
-                    .first()
-                )
-                provider_reference = (
-                    payment_session.snapppay_transaction_id
-                    if payment_session.payment_method == Order.PaymentMethod.SNAPPPAY
-                    else payment_session.torob_payment_token
-                    if payment_session.payment_method == Order.PaymentMethod.TOROBPAY
-                    else payment_session.session_key
-                )
-                _record_late_coupon_payment(
-                    payment_session,
-                    terminal_reservation,
-                    provider=payment_session.payment_method,
-                    provider_reference=provider_reference,
-                )
-                raise LateCouponReservationPayment(
-                    'Verified payment cannot finalize because coupon reservation is missing or expired.'
-                )
-
-            coupon = type(order.coupon).objects.select_for_update().get(pk=order.coupon_id)
-            if coupon.is_accounting_frozen:
-                raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
-            if not (coupon.valid_from <= now <= coupon.valid_to):
-                raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
-
-            try:
-                consume_reservation(reservation.pk, order_id=order.pk)
-            except (CouponAccountingConflict, CouponAccountingMismatch) as exc:
-                raise CouponAccountingConflict(str(exc)) from exc
-
-        payment_session.status = PaymentSession.Status.COMPLETED
-        payment_session.order = order
-        payment_session.save(update_fields=['status', 'order', 'updated_at'])
-
-        transaction.on_commit(lambda o_id=order.id: notify_admin_new_order(o_id))
-
-    return order
+def _finalize_session_to_order(payment_session, *, order_fields, stock_error_cls=ValueError, verified_evidence=None):
+    """Compat wrapper: finalize only with verified evidence + active snapshot."""
+    if verified_evidence is None:
+        raise FinalizationEvidenceError('Verified payment evidence is required for finalization.')
+    return finalize_verified_session_payment(
+        payment_session,
+        evidence=verified_evidence,
+        order_fields=order_fields,
+        stock_error_cls=stock_error_cls,
+    )
 
 
 def _verify_and_create_snapppay_order(payment_session):
@@ -372,11 +230,23 @@ def _verify_and_create_snapppay_order(payment_session):
             expected_amount_toman=refreshed.final_price,
         )
 
+        # Verify the settled provider record itself before handing evidence to the shared finalizer.
+        status_data = service.get_status(refreshed.snapppay_payment_token)
+        status = service._validate_status_payload(
+            status_data,
+            refreshed.snapppay_transaction_id,
+            refreshed.final_price,
+        )
+        amount_rial = int(status_data['amount'])
+        status_tx = str(status_data.get('transactionId') or '')
+        if status != 'SETTLE' or status_tx != str(tx_id):
+            raise SnappPayTerminalError('SnappPay settled status/reference mismatch.')
+
         if (
-            Order.objects.filter(snapppay_transaction_id=tx_id).exists()
+            Order.objects.filter(snapppay_transaction_id=tx_id).exclude(payment_session__pk=refreshed.pk).exists()
             or DirectPayment.objects.filter(snapppay_transaction_id=tx_id).exists()
         ):
-            raise SnappPayTerminalError('این شناسه تراکنش اسنپ‌پی قبلاً در سیستم ثبت شده است.')
+            raise SnappPayTerminalError('This SnappPay transaction reference has already been used.')
 
         return _finalize_session_to_order(
             refreshed,
@@ -388,6 +258,11 @@ def _verify_and_create_snapppay_order(payment_session):
                 'ref_id': tx_id,
             },
             stock_error_cls=SnappPayError,
+            verified_evidence=VerifiedPaymentEvidence(
+                provider='snapppay',
+                provider_reference=str(tx_id),
+                amount_rial=amount_rial,
+            ),
         )
     finally:
         cache.delete(lock_key)
@@ -406,7 +281,7 @@ def _verify_and_create_torobpay_order(payment_session):
             refreshed = PaymentSession.objects.select_related('order').filter(pk=payment_session.pk).first()
             if refreshed and refreshed.status == PaymentSession.Status.COMPLETED and refreshed.order:
                 return refreshed.order
-        raise TorobPayTimeoutError('تراکنش ترب‌پی در حال تأیید است؛ لطفاً چند لحظه بعد دوباره بررسی کنید.')
+        raise TorobPayTimeoutError('در حال بررسی تراکنش ترب‌پی هستیم. لطفاً بعداً دوباره بررسی کنید.')
 
     try:
         refreshed = PaymentSession.objects.select_related('order').get(pk=payment_session.pk)
@@ -414,29 +289,24 @@ def _verify_and_create_torobpay_order(payment_session):
             return refreshed.order
 
         service = TorobPayService()
+        expected_amount_rial = int(refreshed.final_price) * 10
 
         def settled_transaction(status):
             try:
-                amount_matches = int(status.get('amount')) == int(refreshed.final_price) * 10
+                amount_rial = int(status.get('amount'))
             except (TypeError, ValueError):
-                amount_matches = False
+                amount_rial = None
             transaction_id = str(status.get('transactionId') or '')
-            if str(status.get('status') or '').upper() != 'SETTLE' or not amount_matches or not transaction_id:
+            state = str(status.get('status') or '').upper()
+            if state != 'SETTLE' or amount_rial != expected_amount_rial or not transaction_id:
                 raise TorobPayError('وضعیت نهایی یا مبلغ سفارش در ترب‌پی تأیید نشد.')
-            return transaction_id
+            return transaction_id, amount_rial
 
         try:
             status = service.get_status(refreshed.torob_payment_token)
-            try:
-                status_amount_matches = int(status.get('amount')) == int(refreshed.final_price) * 10
-            except (TypeError, ValueError):
-                status_amount_matches = False
-            if not status_amount_matches:
-                raise TorobPayTerminalError('مبلغ سفارش با وضعیت ترب‌پی مطابقت ندارد.')
-
             state = str(status.get('status') or '').upper()
             if state == 'SETTLE':
-                transaction_id = settled_transaction(status)
+                transaction_id, amount_rial = settled_transaction(status)
             elif state == 'PENDING':
                 verification = service.verify(refreshed.torob_payment_token)
                 verified_transaction_id = str(verification.get('transactionId') or '')
@@ -446,11 +316,20 @@ def _verify_and_create_torobpay_order(payment_session):
                 transaction_id = str(settlement.get('transactionId') or '')
                 if transaction_id != verified_transaction_id:
                     raise TorobPayTerminalError('شناسه تراکنش در تأیید و تسویه ترب‌پی یکسان نیست.')
+                settled_status = service.get_status(refreshed.torob_payment_token)
+                transaction_id, amount_rial = settled_transaction(settled_status)
+                if transaction_id != verified_transaction_id:
+                    raise TorobPayTerminalError('شناسه تراکنش تسویه‌شده ترب‌پی با تأیید مطابقت ندارد.')
             elif state == 'VERIFY':
                 settlement = service.settle(refreshed.torob_payment_token)
                 transaction_id = str(settlement.get('transactionId') or '')
                 if not transaction_id:
                     raise TorobPayError('پاسخ تسویه ترب‌پی شناسه تراکنش ندارد.')
+                settled_status = service.get_status(refreshed.torob_payment_token)
+                settled_tx, amount_rial = settled_transaction(settled_status)
+                if settled_tx != transaction_id:
+                    raise TorobPayTerminalError('شناسه تراکنش تسویه‌شده ترب‌پی مطابقت ندارد.')
+                transaction_id = settled_tx
             elif state in GATEWAY_TERMINAL_STATES:
                 raise TorobPayTerminalError('تراکنش ترب‌پی لغو یا برگشت خورده است.')
             else:
@@ -458,16 +337,21 @@ def _verify_and_create_torobpay_order(payment_session):
         except TorobPayTerminalError:
             raise
         except TorobPayError as payment_error:
-            # Recover from a timeout or a previously processed callback if settlement
-            # completed at TorobPay but the merchant did not receive its response.
+            # Recover from timeout/previous callback if settlement completed at TorobPay.
             settled_status = service.get_status(refreshed.torob_payment_token)
             try:
-                transaction_id = settled_transaction(settled_status)
+                transaction_id, amount_rial = settled_transaction(settled_status)
             except TorobPayError:
                 settled_state = str(settled_status.get('status') or '').upper()
                 if settled_state in GATEWAY_TERMINAL_STATES:
                     raise TorobPayTerminalError('تراکنش ترب‌پی لغو یا برگشت خورده است.') from payment_error
                 raise payment_error
+
+        if (
+            Order.objects.filter(torob_transaction_id=transaction_id).exclude(payment_session__pk=refreshed.pk).exists()
+            or DirectPayment.objects.filter(torob_transaction_id=transaction_id).exists()
+        ):
+            raise TorobPayTerminalError('این شناسه تراکنش ترب‌پی قبلاً در سیستم ثبت شده است.')
 
         return _finalize_session_to_order(
             refreshed,
@@ -478,6 +362,11 @@ def _verify_and_create_torobpay_order(payment_session):
                 'ref_id': transaction_id,
             },
             stock_error_cls=TorobPayError,
+            verified_evidence=VerifiedPaymentEvidence(
+                provider='torobpay',
+                provider_reference=transaction_id,
+                amount_rial=amount_rial,
+            ),
         )
     finally:
         cache.delete(lock_key)
@@ -628,6 +517,9 @@ def reconcile_pending_payment_session(
             return 'completed', order, 'پرداخت اسنپ‌پی تأیید و سفارش ثبت شد.'
         except LateCouponReservationPayment as exc:
             return 'pending', None, str(exc)
+        except (FinalizationConflict, FinalizationEvidenceError) as exc:
+            logger.warning('SnappPay finalization blocked during reconciliation for %s: %s', payment_session.session_key, exc)
+            return 'pending', None, 'Verified payment could not be finalized; manual review is required.'
         except SnappPayTerminalError as exc:
             _mark_payment_session_failed(payment_session)
             return 'failed', None, str(exc)
@@ -642,7 +534,7 @@ def reconcile_pending_payment_session(
             return 'pending', None, str(exc)
         except (DatabaseError, ValueError) as exc:
             logger.exception('Could not finalize SnappPay session %s during reconciliation: %s', payment_session.session_key, exc)
-            return 'pending', None, 'پرداخت تأیید شده اما ثبت سفارش نیازمند بررسی است.'
+            return 'pending', None, 'Verified payment could not be finalized; manual review is required.'
 
     if payment_session.payment_method == Order.PaymentMethod.TOROBPAY and payment_session.torob_payment_token:
         try:
@@ -655,6 +547,9 @@ def reconcile_pending_payment_session(
             return 'failed', None, str(exc)
         except TorobPayTimeoutError as exc:
             return 'pending', None, str(exc)
+        except (FinalizationConflict, FinalizationEvidenceError) as exc:
+            logger.warning('TorobPay finalization blocked during reconciliation for %s: %s', payment_session.session_key, exc)
+            return 'pending', None, 'Verified payment could not be finalized; manual review is required.'
         except TorobPayError as exc:
             if is_expired:
                 _mark_payment_session_failed(payment_session)
@@ -906,42 +801,60 @@ def create_order_view(request):
         else None
     )
 
-    payment_session = PaymentSession.objects.create(
-        user=request.user,
-        session_key=order_number,
+    coupon_snapshot = None
+    if coupon is not None:
+        coupon_snapshot = {
+            'coupon_id': coupon.pk,
+            'code': coupon.code,
+            'discount_percent': coupon.discount_percent,
+        }
+
+    snapshot_content = build_canonical_snapshot_content(
         payment_method=payment_method,
-        address_data=address_data,
-        items_data=items_data,
-        total_price=total_price,
-        discount_amount=discount_amount,
-        coupon_discount=coupon_discount,
-        shipping_cost=shipping_cost,
-        final_price=final_price,
-        coupon=coupon,
-        note=note,
-        snapppay_transaction_id=snapppay_tx_id,
-        status=PaymentSession.Status.PENDING,
+        address=address_data,
+        items=items_data,
+        total_price_toman=total_price,
+        discount_amount_toman=discount_amount,
+        coupon_discount_toman=coupon_discount,
+        shipping_cost_toman=shipping_cost,
+        final_price_toman=final_price,
+        coupon=coupon_snapshot,
     )
 
-    if coupon is not None:
-        from apps.orders.coupon_accounting import (
-            CouponAccountingConflict,
-            CouponAccountingMismatch,
-            create_checkout_reservation,
-        )
-        try:
-            reservation_result = create_checkout_reservation(payment_session.pk, coupon.pk)
-        except (CouponAccountingConflict, CouponAccountingMismatch) as exc:
-            payment_session.status = PaymentSession.Status.FAILED
-            payment_session.save(update_fields=['status', 'updated_at'])
-            messages.error(request, str(exc))
-            return redirect('orders:checkout')
-        if reservation_result.action not in ('reservation_created', 'reservation_already_exists'):
-            payment_session.status = PaymentSession.Status.FAILED
-            payment_session.save(update_fields=['status', 'updated_at'])
-            messages.error(request, 'رزرو کد تخفیف انجام نشد؛ لطفاً دوباره تلاش کنید.')
-            return redirect('orders:checkout')
+    try:
+        with transaction.atomic():
+            payment_session = PaymentSession.objects.create(
+                user=request.user,
+                session_key=order_number,
+                payment_method=payment_method,
+                address_data=address_data,
+                items_data=items_data,
+                total_price=total_price,
+                discount_amount=discount_amount,
+                coupon_discount=coupon_discount,
+                shipping_cost=shipping_cost,
+                final_price=final_price,
+                coupon=coupon,
+                note=note,
+                snapppay_transaction_id=snapppay_tx_id,
+                status=PaymentSession.Status.PENDING,
+            )
 
+            create_active_snapshot(payment_session, content=snapshot_content)
+
+            if coupon is not None:
+                from apps.orders.coupon_accounting import (
+                    CouponAccountingConflict,
+                    CouponAccountingMismatch,
+                    create_checkout_reservation,
+                )
+                reservation_result = create_checkout_reservation(payment_session.pk, coupon.pk)
+                if reservation_result.action not in ('reservation_created', 'reservation_already_exists'):
+                    raise ValueError('Unexpected coupon reservation result.')
+    except (CouponAccountingConflict, CouponAccountingMismatch, ValueError) as exc:
+        logger.warning('Checkout session creation blocked: %s', exc)
+        messages.error(request, str(exc) if str(exc) else 'خطا در ثبت سفارش. لطفاً دوباره تلاش کنید.')
+        return redirect('orders:checkout')
     _remember_result_grant(request, PaymentResultGrant.issue_for_session(payment_session))
     request.session.pop('pending_payment_session', None)
 
@@ -1143,6 +1056,10 @@ def payment_callback_view(request):
             logger.warning('Late coupon reservation payment: %s', exc)
             request.session['pending_payment_session'] = payment_session.session_key
             return redirect('orders:payment_failure')
+        except (FinalizationConflict, FinalizationEvidenceError) as exc:
+            logger.warning('SnappPay finalization blocked for session %s: %s', payment_session.session_key, exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            return redirect('orders:payment_failure')
         except SnappPayTimeoutError as exc:
             logger.warning('SnappPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
             request.session['pending_payment_session'] = payment_session.session_key
@@ -1208,6 +1125,11 @@ def payment_callback_view(request):
             logger.warning('Late coupon reservation payment: %s', exc)
             request.session['pending_payment_session'] = payment_session.session_key
             return redirect('orders:payment_failure')
+        except (FinalizationConflict, FinalizationEvidenceError) as exc:
+            logger.warning('TorobPay finalization blocked for session %s: %s', payment_session.session_key, exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            request.session['skip_auto_reconcile_once'] = True
+            return redirect('orders:payment_failure')
         except TorobPayTimeoutError as exc:
             logger.warning('TorobPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
             request.session['pending_payment_session'] = payment_session.session_key
@@ -1239,7 +1161,7 @@ def payment_callback_view(request):
     if payment_session.payment_method != Order.PaymentMethod.SEP:
         return redirect('orders:payment_failure')
 
-    # اگر کاربر انصراف داده یا درگاه سپ خطا برگردانده باشد
+    # اگر کاربر انصراف داده یا درگاه SEP خطا برگرداند باشد
     if state != 'OK' or not ref_num:
         payment_session.status = PaymentSession.Status.FAILED
         payment_session.save(update_fields=['status', 'updated_at'])
@@ -1258,156 +1180,28 @@ def payment_callback_view(request):
         return redirect('orders:payment_failure')
 
     try:
-        with transaction.atomic():
-            payment_session = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
-            if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
-                return redirect('orders:payment_result', order_number=payment_session.order.order_number)
-
-            if payment_session.coupon_id:
-                now = timezone.now()
-                precheck_reservation = (
-                    CouponReservation.objects.select_for_update()
-                    .select_related('coupon')
-                    .filter(
-                        coupon_id=payment_session.coupon_id,
-                        session=payment_session,
-                        status=CouponReservation.Status.RESERVED,
-                        is_accounting_authority=True,
-                        accounting_session_key=f'session:{payment_session.pk}',
-                        expires_at__gt=now,
-                    )
-                    .order_by('pk')
-                    .first()
-                )
-                precheck_coupon = CouponCode.objects.select_for_update().get(pk=payment_session.coupon_id)
-                if precheck_reservation is None:
-                    raise LateCouponReservationPayment(
-                        'Verified payment cannot finalize because coupon reservation is missing or expired.'
-                    )
-                if precheck_coupon.is_accounting_frozen:
-                    raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
-                if not (precheck_coupon.valid_from <= now <= precheck_coupon.valid_to):
-                    raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
-
-            if Order.objects.filter(payment_ref_num=result['payment_ref_num']).exists():
-                raise IntegrityError('SEP RefNum was already used for another order.')
-
-            # بررسی و کسر موجودی واریانت‌ها
-            for item_data in payment_session.items_data:
-                variant_id = item_data.get('variant_id')
-                qty = item_data.get('quantity', 1)
-                if variant_id:
-                    variant = PerfumeVariant.objects.select_for_update().get(pk=variant_id)
-                    if variant.stock < qty:
-                        raise ValueError(f"Insufficient stock for {variant}")
-                    variant.stock -= qty
-                    variant.save(update_fields=['stock'])
-                    if variant.stock <= 2:
-                        transaction.on_commit(lambda v_id=variant.id: notify_admin_low_stock(v_id))
-
-            # ایجاد سفارش نهایی در وضعیت "در حال پردازش"
-            order = Order.objects.create(
-                user=payment_session.user,
-                order_number=payment_session.session_key,
-                full_name=payment_session.full_name,
-                phone_number=payment_session.phone_number,
-                province=payment_session.province,
-                city=payment_session.city,
-                address=payment_session.address,
-                postal_code=payment_session.postal_code,
-                total_price=payment_session.total_price,
-                discount_amount=payment_session.discount_amount,
-                coupon_discount=payment_session.coupon_discount,
-                shipping_cost=payment_session.shipping_cost,
-                final_price=payment_session.final_price,
-                status=Order.Status.PROCESSING,
-                payment_method=Order.PaymentMethod.SEP,
-                payment_token=payment_session.payment_token,
-                payment_ref_num=result['payment_ref_num'],
-                ref_id=result['ref_id'],
-                paid_at=timezone.now(),
-                coupon=payment_session.coupon,
-                note=payment_session.note,
-            )
-
-            for item_data in payment_session.items_data:
-                variant_id = item_data.get('variant_id')
-                variant = PerfumeVariant.objects.filter(pk=variant_id).first() if variant_id else None
-                OrderItem.objects.create(
-                    order=order,
-                    variant=variant,
-                    perfume_name=item_data.get('perfume_name', ''),
-                    size=item_data.get('size', 0),
-                    quantity=item_data.get('quantity', 1),
-                    price=item_data.get('price', 0),
-                    discount_percent=item_data.get('discount_percent', 0),
-                )
-
-            if order.coupon:
-                from apps.orders.coupon_accounting import (
-                    CouponAccountingConflict,
-                    CouponAccountingMismatch,
-                    consume_reservation,
-                )
-
-                now = timezone.now()
-                reservation = (
-                    CouponReservation.objects.select_for_update()
-                    .filter(
-                        coupon=order.coupon,
-                        session=payment_session,
-                        status=CouponReservation.Status.RESERVED,
-                        is_accounting_authority=True,
-                        accounting_session_key=f'session:{payment_session.pk}',
-                        expires_at__gt=now,
-                    )
-                    .order_by('pk')
-                    .first()
-                )
-                if reservation is None:
-                    terminal_reservation = (
-                        CouponReservation.objects.select_for_update()
-                        .filter(
-                            coupon=order.coupon,
-                            session=payment_session,
-                            is_accounting_authority=True,
-                            accounting_session_key=f'session:{payment_session.pk}',
-                        )
-                        .order_by('pk')
-                        .first()
-                    )
-                    provider_reference = (
-                        result.get('payment_ref_num')
-                        or result.get('ref_id')
-                        or payment_session.session_key
-                    )
-                _record_late_coupon_payment(
-                    payment_session,
-                    terminal_reservation,
-                    provider=payment_session.payment_method,
-                    provider_reference=provider_reference,
-                )
-                raise LateCouponReservationPayment(
-                    'Verified payment cannot finalize because coupon reservation is missing or expired.'
-                )
-
-                coupon = type(order.coupon).objects.select_for_update().get(pk=order.coupon_id)
-                if coupon.is_accounting_frozen:
-                    raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
-                if not (coupon.valid_from <= now <= coupon.valid_to):
-                    raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
-
-                try:
-                    consume_reservation(reservation.pk, order_id=order.pk)
-                except (CouponAccountingConflict, CouponAccountingMismatch) as exc:
-                    raise CouponAccountingConflict(str(exc)) from exc
-
-            payment_session.status = PaymentSession.Status.COMPLETED
-            payment_session.order = order
-            payment_session.save(update_fields=['status', 'order', 'updated_at'])
-            transaction.on_commit(lambda o_id=order.id: notify_admin_new_order(o_id))
+        verified_amount_rial = result.get('amount_rial')
+        order = _finalize_session_to_order(
+            payment_session,
+            order_fields={
+                'payment_method': Order.PaymentMethod.SEP,
+                'payment_token': payment_session.payment_token,
+                'payment_ref_num': result['payment_ref_num'],
+                'ref_id': result['ref_id'],
+            },
+            stock_error_cls=ValueError,
+            verified_evidence=VerifiedPaymentEvidence(
+                provider='sep',
+                provider_reference=str(result.get('payment_ref_num') or result.get('ref_id') or ref_num),
+                amount_rial=verified_amount_rial,
+            ),
+        )
     except LateCouponReservationPayment as exc:
         logger.warning('Late coupon reservation payment: %s', exc)
+        request.session['pending_payment_session'] = payment_session.session_key
+        return redirect('orders:payment_failure')
+    except (FinalizationConflict, FinalizationEvidenceError) as exc:
+        logger.warning('SEP finalization blocked for session %s: %s', payment_session.session_key, exc)
         request.session['pending_payment_session'] = payment_session.session_key
         return redirect('orders:payment_failure')
     except IntegrityError:
@@ -1837,7 +1631,11 @@ def cancel_return_request_view(request, order_number):
 def _check_snapppay_eligibility_response(request):
     """Parse amount query param and query SnappPay eligibility dynamically."""
     amount_raw = request.GET.get('amount', '')
-    persian_arabic = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
+    persian_arabic = {
+        codepoint: str(digit)
+        for start in (0x06F0, 0x0660)
+        for digit, codepoint in enumerate(range(start, start + 10))
+    }
     cleaned = str(amount_raw).translate(persian_arabic).replace(',', '').replace('،', '').replace(' ', '').strip()
     try:
         amount = int(cleaned)
@@ -2454,5 +2252,3 @@ def retry_direct_pay_snapppay_view(request, tracking_number):
         messages.warning(request, f'استعلام پرداخت اسنپ‌پی با خطا مواجه شد: {message}')
 
     return redirect('pay_result', tracking_number=payment.tracking_number)
-
-

@@ -181,6 +181,7 @@ class OrderPaymentFlowTests(TestCase):
             'success': True,
             'ref_id': 'RRN-999888',
             'payment_ref_num': 'REF-111222',
+            'amount_rial': 2000000,
         }
 
         ps = PaymentSession.objects.create(
@@ -208,6 +209,19 @@ class OrderPaymentFlowTests(TestCase):
             payment_token='sep-token-123',
             status=PaymentSession.Status.PENDING,
         )
+
+        from apps.orders.snapshot import build_canonical_snapshot_content, create_active_snapshot
+        create_active_snapshot(ps, content=build_canonical_snapshot_content(
+            payment_method=ps.payment_method,
+            address=ps.address_data,
+            items=ps.items_data,
+            total_price_toman=ps.total_price,
+            discount_amount_toman=ps.discount_amount,
+            coupon_discount_toman=ps.coupon_discount,
+            shipping_cost_toman=ps.shipping_cost,
+            final_price_toman=ps.final_price,
+            coupon=None,
+        ))
 
         response = self.client.post(self.callback_url, {
             'ResNum': ps.session_key,
@@ -274,6 +288,19 @@ class OrderPaymentFlowTests(TestCase):
             torob_payment_token='torob-token-123',
             status=PaymentSession.Status.PENDING,
         )
+
+        from apps.orders.snapshot import build_canonical_snapshot_content, create_active_snapshot
+        create_active_snapshot(ps, content=build_canonical_snapshot_content(
+            payment_method=ps.payment_method,
+            address=ps.address_data,
+            items=ps.items_data,
+            total_price_toman=ps.total_price,
+            discount_amount_toman=ps.discount_amount,
+            coupon_discount_toman=ps.coupon_discount,
+            shipping_cost_toman=ps.shipping_cost,
+            final_price_toman=ps.final_price,
+            coupon=None,
+        ))
 
         response = self.client.get(self.callback_url, {
             'transactionId': ps.session_key,
@@ -1581,7 +1608,17 @@ class SnappPayOrderAndAdminTests(TestCase):
         self.assertEqual(len(ps.snapppay_transaction_id), 10)
         self.assertEqual(Order.objects.count(), 0)
 
-        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=ps.snapppay_transaction_id):
+        class _Tx(str):
+            def __new__(cls, value, amount_rial):
+                obj = str.__new__(cls, value)
+                obj.amount_rial = amount_rial
+                obj.status = 'SETTLE'
+                obj.transactionId = value
+                return obj
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=_Tx(ps.snapppay_transaction_id, ps.final_price * 10)), patch(
+            'apps.orders.views.SnappPayService.get_status',
+            return_value={'status': 'SETTLE', 'amount': ps.final_price * 10, 'transactionId': ps.snapppay_transaction_id},
+        ):
             cb_res = self.client.post(reverse('orders:payment_callback'), {
                 'transactionId': ps.snapppay_transaction_id,
                 'state': 'OK',
@@ -1614,6 +1651,19 @@ class SnappPayOrderAndAdminTests(TestCase):
             status=PaymentSession.Status.PENDING,
         )
 
+
+        from apps.orders.snapshot import build_canonical_snapshot_content, create_active_snapshot
+        create_active_snapshot(ps, content=build_canonical_snapshot_content(
+            payment_method=ps.payment_method,
+            address=ps.address_data,
+            items=ps.items_data,
+            total_price_toman=ps.total_price,
+            discount_amount_toman=ps.discount_amount,
+            coupon_discount_toman=ps.coupon_discount,
+            shipping_cost_toman=ps.shipping_cost,
+            final_price_toman=ps.final_price,
+            coupon=None,
+        ))
         # Amount tamper rejected
         bad_res = self.client.post(reverse('orders:payment_callback'), {
             'transactionId': 'SPAAAA1111',
@@ -1637,7 +1687,10 @@ class SnappPayOrderAndAdminTests(TestCase):
         ps.refresh_from_db()
         self.assertEqual(ps.status, PaymentSession.Status.PENDING)
 
-        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPAAAA1111'):
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPAAAA1111'), patch(
+            'apps.orders.views.SnappPayService.get_status',
+            return_value={'status': 'SETTLE', 'amount': 1000000, 'transactionId': 'SPAAAA1111'},
+        ):
             retry_res = self.client.post(reverse('orders:snapppay_retry', kwargs={'order_number': ps.session_key}))
         self.assertRedirects(retry_res, reverse('orders:detail', kwargs={'order_number': ps.session_key}))
         self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
@@ -2082,6 +2135,7 @@ class SnappPayOrderAndAdminTests(TestCase):
     SNAPPPAY_PASSWORD='',
     SNAPPPAY_MOCK_MODE=False,
 )
+
 class PaymentReconciliationAndAdminSafetyTests(TestCase):
     def setUp(self):
         from django.core.cache import cache
@@ -2152,6 +2206,18 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
             torob_payment_token=torob_token,
             status=PaymentSession.Status.PENDING,
         )
+        from apps.orders.snapshot import build_canonical_snapshot_content, create_active_snapshot
+        create_active_snapshot(ps, content=build_canonical_snapshot_content(
+            payment_method=ps.payment_method,
+            address=ps.address_data,
+            items=ps.items_data,
+            total_price_toman=ps.total_price,
+            discount_amount_toman=ps.discount_amount,
+            coupon_discount_toman=ps.coupon_discount,
+            shipping_cost_toman=ps.shipping_cost,
+            final_price_toman=ps.final_price,
+            coupon=None,
+        ))
         if age_minutes:
             PaymentSession.objects.filter(pk=ps.pk).update(
                 created_at=timezone.now() - timedelta(minutes=age_minutes)
@@ -2245,7 +2311,7 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
         from django.core.cache import cache
 
         cache.clear()
-        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPHIST0001'):
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPHIST0001'),              patch('apps.orders.views.SnappPayService.get_status', return_value={'status':'SETTLE','amount':1000000,'transactionId':'SPHIST0001'}):
             res_ok = self.client.get(reverse('accounts:order_history'))
         self.assertEqual(res_ok.status_code, 200)
         self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
@@ -2355,7 +2421,7 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
         self.client.force_login(self.admin_user)
 
         # Detail button recovers ps_ok
-        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPADMPS001'):
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value='SPADMPS001'),              patch('apps.orders.views.SnappPayService.get_status', return_value={'status':'SETTLE','amount':1000000,'transactionId':'SPADMPS001'}):
             res_detail = self.client.get(reverse('admin:orders_paymentsession_recheck', args=[ps_ok.pk]))
         self.assertRedirects(res_detail, reverse('admin:orders_paymentsession_change', args=[ps_ok.pk]))
         ps_ok.refresh_from_db()
@@ -2436,7 +2502,10 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
             raise AssertionError(f'Unexpected token {payment_token}')
 
         out = StringIO()
-        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', side_effect=fake_verify_and_settle):
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', side_effect=fake_verify_and_settle), patch(
+            'apps.orders.views.SnappPayService.get_status',
+            return_value={'status': 'SETTLE', 'amount': 1000000, 'transactionId': 'SPCMD00001'},
+        ):
             call_command('check_pending_payments', min_age=2, expire_after=60, stdout=out)
 
         ps_too_new.refresh_from_db()
@@ -2504,7 +2573,10 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
         ps.refresh_from_db()
         self.assertEqual(ps.status, PaymentSession.Status.PENDING)
 
-        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=ps.snapppay_transaction_id):
+        with patch('apps.orders.views.SnappPayService.verify_and_settle_transaction', return_value=ps.snapppay_transaction_id), patch(
+            'apps.orders.views.SnappPayService.get_status',
+            return_value={'status': 'SETTLE', 'amount': ps.final_price * 10, 'transactionId': ps.snapppay_transaction_id},
+        ):
             retry_res = self.client.post(reverse('orders:snapppay_retry', kwargs={'order_number': ps.session_key}))
         self.assertRedirects(retry_res, reverse('orders:detail', kwargs={'order_number': ps.session_key}))
         self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
