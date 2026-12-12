@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.db.models import Q
 from django.utils import timezone
@@ -33,8 +34,8 @@ class Command(BaseCommand):
         parser.add_argument(
             '--expire-after',
             type=int,
-            default=60,
-            help='Expire stale unresolved payments as FAILED after this many minutes; 0 disables (default: 60).',
+            default=None,
+            help='Expire stale unresolved payments as FAILED after this many minutes; 0 disables (default: setting).',
         )
         parser.add_argument(
             '--include-sep',
@@ -51,7 +52,12 @@ class Command(BaseCommand):
         now = timezone.now()
         min_age = max(0, options['min_age'])
         max_age = max(min_age, options['max_age'])
-        expire_after = options['expire_after'] if options['expire_after'] > 0 else None
+        configured_expiry = getattr(settings, 'PAYMENT_SESSION_EXPIRY_MINUTES', 60)
+        expire_after = (
+            configured_expiry
+            if options['expire_after'] is None
+            else (options['expire_after'] if options['expire_after'] > 0 else None)
+        )
         include_sep = options['include_sep']
         dry_run = options['dry_run']
 
@@ -94,6 +100,7 @@ class Command(BaseCommand):
             'direct_failed': 0,
             'direct_pending': 0,
             'sep_expired': 0,
+            'coupon_expired': 0,
         }
 
         for ps in session_qs:
@@ -166,11 +173,21 @@ class Command(BaseCommand):
                     + sep_directs.update(status=DirectPayment.Status.FAILED, updated_at=now)
                 )
 
+        if not dry_run:
+            from apps.orders.coupon_accounting import expire_due_reservations
+            coupon_expiry = expire_due_reservations(
+                limit=settings.COUPON_RESERVATION_EXPIRY_BATCH_LIMIT
+            )
+            stats['coupon_expired'] = coupon_expiry['expired']
+        else:
+            stats['coupon_expired'] = 0
+
         self.stdout.write(
             'Summary: '
             f"sessions(checked={stats['sessions_checked']}, completed={stats['sessions_completed']}, "
             f"failed={stats['sessions_failed']}, pending={stats['sessions_pending']}); "
             f"direct(checked={stats['direct_checked']}, completed={stats['direct_completed']}, "
             f"failed={stats['direct_failed']}, pending={stats['direct_pending']}); "
-            f"sep_expired={stats['sep_expired']}"
+            f"sep_expired={stats['sep_expired']}; "
+            f"coupon_expired={stats['coupon_expired']}"
         )

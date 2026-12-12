@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
@@ -326,7 +327,7 @@ def order_history_view(request):
                 outcome, order, _ = reconcile_pending_payment_session(
                     ps,
                     allow_pending_verify=False,
-                    expire_after_minutes=60,
+                    expire_after_minutes=settings.PAYMENT_SESSION_EXPIRY_MINUTES,
                 )
                 if outcome == 'completed' and order:
                     recovered_orders.append(order.order_number)

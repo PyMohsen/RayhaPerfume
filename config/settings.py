@@ -359,6 +359,52 @@ except (TypeError, ValueError) as exc:
     raise ImproperlyConfigured('PAYMENT_RESULT_GRANT_TTL_MINUTES must be an integer.') from exc
 if PAYMENT_RESULT_GRANT_TTL_MINUTES <= 0:
     raise ImproperlyConfigured('PAYMENT_RESULT_GRANT_TTL_MINUTES must be greater than zero.')
+
+# Coupon reservation rollout and checkout/payment-session timing.
+COUPON_RESERVATIONS_ENABLED = _env_bool('COUPON_RESERVATIONS_ENABLED', False)
+
+try:
+    COUPON_RESERVATION_TTL_MINUTES = int(
+        os.getenv('COUPON_RESERVATION_TTL_MINUTES', '60')
+    )
+except (TypeError, ValueError) as exc:
+    raise ImproperlyConfigured('COUPON_RESERVATION_TTL_MINUTES must be an integer.') from exc
+if COUPON_RESERVATION_TTL_MINUTES <= 0:
+    raise ImproperlyConfigured('COUPON_RESERVATION_TTL_MINUTES must be positive.')
+
+try:
+    PAYMENT_SESSION_EXPIRY_MINUTES = int(
+        os.getenv('PAYMENT_SESSION_EXPIRY_MINUTES', '60')
+    )
+except (TypeError, ValueError) as exc:
+    raise ImproperlyConfigured('PAYMENT_SESSION_EXPIRY_MINUTES must be an integer.') from exc
+if PAYMENT_SESSION_EXPIRY_MINUTES <= 0:
+    raise ImproperlyConfigured('PAYMENT_SESSION_EXPIRY_MINUTES must be positive.')
+
+try:
+    COUPON_RESERVATION_GRACE_MINUTES = int(
+        os.getenv('COUPON_RESERVATION_GRACE_MINUTES', '0')
+    )
+except (TypeError, ValueError) as exc:
+    raise ImproperlyConfigured('COUPON_RESERVATION_GRACE_MINUTES must be an integer.') from exc
+if COUPON_RESERVATION_GRACE_MINUTES < 0:
+    raise ImproperlyConfigured('COUPON_RESERVATION_GRACE_MINUTES must be non-negative.')
+if COUPON_RESERVATION_GRACE_MINUTES != 0:
+    raise ImproperlyConfigured('COUPON_RESERVATION_GRACE_MINUTES must be 0 for the approved no-grace policy.')
+if COUPON_RESERVATION_TTL_MINUTES != PAYMENT_SESSION_EXPIRY_MINUTES:
+    raise ImproperlyConfigured(
+        'COUPON_RESERVATION_TTL_MINUTES and PAYMENT_SESSION_EXPIRY_MINUTES must match to preserve aligned expiry.'
+    )
+
+try:
+    COUPON_RESERVATION_EXPIRY_BATCH_LIMIT = int(
+        os.getenv('COUPON_RESERVATION_EXPIRY_BATCH_LIMIT', '100')
+    )
+except (TypeError, ValueError) as exc:
+    raise ImproperlyConfigured('COUPON_RESERVATION_EXPIRY_BATCH_LIMIT must be an integer.') from exc
+if COUPON_RESERVATION_EXPIRY_BATCH_LIMIT <= 0:
+    raise ImproperlyConfigured('COUPON_RESERVATION_EXPIRY_BATCH_LIMIT must be positive.')
+
 if IS_PRODUCTION and not PAYMENT_RESULT_GRANT_ENABLED:
     warnings.warn(
         'PAYMENT_RESULT_GRANT_ENABLED is disabled: anonymous payment results will require login.',

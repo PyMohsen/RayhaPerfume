@@ -1,4 +1,6 @@
 from datetime import timedelta
+import hashlib
+import json
 import logging
 import time
 from urllib.parse import urlencode
@@ -29,6 +31,9 @@ from .models import (
     PaymentSession,
     DirectPayment,
     PaymentResultGrant,
+    CouponReservation,
+    PaymentReconciliationCase,
+    FinancialEvidence,
 )
 from .forms import OrderReturnForm, DirectPaymentForm
 from .sep import SepPaymentService
@@ -168,6 +173,44 @@ def _finalize_session_to_order(payment_session, *, order_fields, stock_error_cls
         if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
             return payment_session.order
 
+        if payment_session.coupon_id:
+            now = timezone.now()
+            precheck_reservation = (
+                CouponReservation.objects.select_for_update()
+                .select_related('coupon')
+                .filter(
+                    coupon_id=payment_session.coupon_id,
+                    session=payment_session,
+                    status=CouponReservation.Status.RESERVED,
+                    is_accounting_authority=True,
+                    accounting_session_key=f'session:{payment_session.pk}',
+                    expires_at__gt=now,
+                )
+                .order_by('pk')
+                .first()
+            )
+            precheck_coupon = CouponCode.objects.select_for_update().get(pk=payment_session.coupon_id)
+            if precheck_reservation is None:
+                terminal_reservation = (
+                    CouponReservation.objects.select_for_update()
+                    .filter(
+                        coupon_id=payment_session.coupon_id,
+                        session=payment_session,
+                        is_accounting_authority=True,
+                        accounting_session_key=f'session:{payment_session.pk}',
+                    )
+                    .order_by('pk')
+                    .first()
+                )
+                _record_late_coupon_payment(payment_session, terminal_reservation)
+                raise LateCouponReservationPayment(
+                    'Verified payment cannot finalize because coupon reservation is missing or expired.'
+                )
+            if precheck_coupon.is_accounting_frozen:
+                raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
+            if not (precheck_coupon.valid_from <= now <= precheck_coupon.valid_to):
+                raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
+
         for item_data in payment_session.items_data:
             variant_id = item_data.get('variant_id')
             qty = item_data.get('quantity', 1)
@@ -215,9 +258,65 @@ def _finalize_session_to_order(payment_session, *, order_fields, stock_error_cls
             )
 
         if order.coupon:
-            type(order.coupon).objects.filter(pk=order.coupon_id).update(
-                used_count=F('used_count') + 1
+            from apps.orders.coupon_accounting import (
+                CouponAccountingConflict,
+                CouponAccountingMismatch,
+                consume_reservation,
             )
+
+            now = timezone.now()
+            reservation = (
+                CouponReservation.objects.select_for_update()
+                .filter(
+                    coupon=order.coupon,
+                    session=payment_session,
+                    status=CouponReservation.Status.RESERVED,
+                    is_accounting_authority=True,
+                    accounting_session_key=f'session:{payment_session.pk}',
+                    expires_at__gt=now,
+                )
+                .order_by('pk')
+                .first()
+            )
+            if reservation is None:
+                terminal_reservation = (
+                    CouponReservation.objects.select_for_update()
+                    .filter(
+                        coupon=order.coupon,
+                        session=payment_session,
+                        is_accounting_authority=True,
+                        accounting_session_key=f'session:{payment_session.pk}',
+                    )
+                    .order_by('pk')
+                    .first()
+                )
+                provider_reference = (
+                    payment_session.snapppay_transaction_id
+                    if payment_session.payment_method == Order.PaymentMethod.SNAPPPAY
+                    else payment_session.torob_payment_token
+                    if payment_session.payment_method == Order.PaymentMethod.TOROBPAY
+                    else payment_session.session_key
+                )
+                _record_late_coupon_payment(
+                    payment_session,
+                    terminal_reservation,
+                    provider=payment_session.payment_method,
+                    provider_reference=provider_reference,
+                )
+                raise LateCouponReservationPayment(
+                    'Verified payment cannot finalize because coupon reservation is missing or expired.'
+                )
+
+            coupon = type(order.coupon).objects.select_for_update().get(pk=order.coupon_id)
+            if coupon.is_accounting_frozen:
+                raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
+            if not (coupon.valid_from <= now <= coupon.valid_to):
+                raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
+
+            try:
+                consume_reservation(reservation.pk, order_id=order.pk)
+            except (CouponAccountingConflict, CouponAccountingMismatch) as exc:
+                raise CouponAccountingConflict(str(exc)) from exc
 
         payment_session.status = PaymentSession.Status.COMPLETED
         payment_session.order = order
@@ -393,6 +492,89 @@ def _mark_payment_session_failed(payment_session):
         return locked
 
 
+class LateCouponReservationPayment(Exception):
+    """A verified provider payment arrived without a live reservation authority."""
+
+
+def _record_late_coupon_payment(payment_session, reservation=None, provider='', provider_reference=''):
+    """Create/reuse late-payment reconciliation and preserve verified evidence."""
+    from django.db import IntegrityError
+
+    with transaction.atomic():
+        locked_session = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
+        locked_reservation = None
+        if reservation is not None:
+            locked_reservation = CouponReservation.objects.select_for_update().get(pk=reservation.pk)
+
+        existing = PaymentReconciliationCase.objects.select_for_update().filter(
+            session=locked_session,
+            case_type=PaymentReconciliationCase.CaseType.LATE_PAYMENT_AFTER_TERMINAL_RESERVATION,
+            status=PaymentReconciliationCase.Status.OPEN,
+        ).first()
+
+        if existing is None:
+            case = PaymentReconciliationCase(
+                session=locked_session,
+                coupon_reservation=locked_reservation,
+                case_type=PaymentReconciliationCase.CaseType.LATE_PAYMENT_AFTER_TERMINAL_RESERVATION,
+                status=PaymentReconciliationCase.Status.OPEN,
+                summary='Verified payment arrived after terminal coupon reservation expiry.',
+                details={
+                    'session_id': locked_session.pk,
+                    'reservation_id': locked_reservation.pk if locked_reservation else None,
+                    'provider_verified': True,
+                    'provider': provider,
+                    'provider_reference': provider_reference,
+                },
+            )
+            case.full_clean()
+            try:
+                case.save()
+            except IntegrityError:
+                case = PaymentReconciliationCase.objects.select_for_update().get(
+                    open_case_key=case.open_case_key
+                )
+        else:
+            case = existing
+
+        evidence_payload = {
+            'session_id': locked_session.pk,
+            'reservation_id': locked_reservation.pk if locked_reservation else None,
+            'provider': provider,
+            'provider_reference': provider_reference,
+            'amount_rial': int(locked_session.final_price) * 10,
+            'late_reservation': True,
+        }
+        canonical = json.dumps(
+            evidence_payload,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(',', ':'),
+        ).encode('utf-8')
+        payload_hash = hashlib.sha256(canonical).hexdigest()
+
+        existing_evidence = FinancialEvidence.objects.filter(
+            reconciliation_case=case,
+            kind=FinancialEvidence.Kind.PROVIDER_VERIFY,
+            payload_hash=payload_hash,
+        ).first()
+        if existing_evidence is None:
+            FinancialEvidence.append(
+                session=locked_session,
+                reconciliation_case=case,
+                kind=FinancialEvidence.Kind.PROVIDER_VERIFY,
+                provider=provider,
+                provider_reference=provider_reference,
+                amount_rial=int(locked_session.final_price) * 10,
+                currency='IRR',
+                payload_hash=payload_hash,
+                payload=evidence_payload,
+                observed_at=timezone.now(),
+                actor_label='automatic late-payment reconciliation',
+            )
+        return case
+
+
 def _mark_direct_payment_failed(payment):
     with transaction.atomic():
         locked = DirectPayment.objects.select_for_update().get(pk=payment.pk)
@@ -406,9 +588,11 @@ def reconcile_pending_payment_session(
     payment_session,
     *,
     allow_pending_verify=True,
-    expire_after_minutes=60,
+    expire_after_minutes=None,
 ):
     """Query gateway status for a pending PaymentSession and verify/settle or fail it."""
+    if expire_after_minutes is None:
+        expire_after_minutes = settings.PAYMENT_SESSION_EXPIRY_MINUTES
     if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
         return 'completed', payment_session.order, 'سفارش قبلاً ثبت شده است.'
     if payment_session.status == PaymentSession.Status.FAILED:
@@ -442,6 +626,8 @@ def reconcile_pending_payment_session(
         try:
             order = _verify_and_create_snapppay_order(payment_session)
             return 'completed', order, 'پرداخت اسنپ‌پی تأیید و سفارش ثبت شد.'
+        except LateCouponReservationPayment as exc:
+            return 'pending', None, str(exc)
         except SnappPayTerminalError as exc:
             _mark_payment_session_failed(payment_session)
             return 'failed', None, str(exc)
@@ -462,6 +648,8 @@ def reconcile_pending_payment_session(
         try:
             order = _verify_and_create_torobpay_order(payment_session)
             return 'completed', order, 'پرداخت ترب‌پی تأیید و سفارش ثبت شد.'
+        except LateCouponReservationPayment as exc:
+            return 'pending', None, str(exc)
         except TorobPayTerminalError as exc:
             _mark_payment_session_failed(payment_session)
             return 'failed', None, str(exc)
@@ -734,6 +922,26 @@ def create_order_view(request):
         snapppay_transaction_id=snapppay_tx_id,
         status=PaymentSession.Status.PENDING,
     )
+
+    if coupon is not None:
+        from apps.orders.coupon_accounting import (
+            CouponAccountingConflict,
+            CouponAccountingMismatch,
+            create_checkout_reservation,
+        )
+        try:
+            reservation_result = create_checkout_reservation(payment_session.pk, coupon.pk)
+        except (CouponAccountingConflict, CouponAccountingMismatch) as exc:
+            payment_session.status = PaymentSession.Status.FAILED
+            payment_session.save(update_fields=['status', 'updated_at'])
+            messages.error(request, str(exc))
+            return redirect('orders:checkout')
+        if reservation_result.action not in ('reservation_created', 'reservation_already_exists'):
+            payment_session.status = PaymentSession.Status.FAILED
+            payment_session.save(update_fields=['status', 'updated_at'])
+            messages.error(request, 'رزرو کد تخفیف انجام نشد؛ لطفاً دوباره تلاش کنید.')
+            return redirect('orders:checkout')
+
     _remember_result_grant(request, PaymentResultGrant.issue_for_session(payment_session))
     request.session.pop('pending_payment_session', None)
 
@@ -931,6 +1139,10 @@ def payment_callback_view(request):
 
         try:
             order = _verify_and_create_snapppay_order(payment_session)
+        except LateCouponReservationPayment as exc:
+            logger.warning('Late coupon reservation payment: %s', exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            return redirect('orders:payment_failure')
         except SnappPayTimeoutError as exc:
             logger.warning('SnappPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
             request.session['pending_payment_session'] = payment_session.session_key
@@ -992,6 +1204,10 @@ def payment_callback_view(request):
 
         try:
             order = _verify_and_create_torobpay_order(payment_session)
+        except LateCouponReservationPayment as exc:
+            logger.warning('Late coupon reservation payment: %s', exc)
+            request.session['pending_payment_session'] = payment_session.session_key
+            return redirect('orders:payment_failure')
         except TorobPayTimeoutError as exc:
             logger.warning('TorobPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
             request.session['pending_payment_session'] = payment_session.session_key
@@ -1046,6 +1262,32 @@ def payment_callback_view(request):
             payment_session = PaymentSession.objects.select_for_update().get(pk=payment_session.pk)
             if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
                 return redirect('orders:payment_result', order_number=payment_session.order.order_number)
+
+            if payment_session.coupon_id:
+                now = timezone.now()
+                precheck_reservation = (
+                    CouponReservation.objects.select_for_update()
+                    .select_related('coupon')
+                    .filter(
+                        coupon_id=payment_session.coupon_id,
+                        session=payment_session,
+                        status=CouponReservation.Status.RESERVED,
+                        is_accounting_authority=True,
+                        accounting_session_key=f'session:{payment_session.pk}',
+                        expires_at__gt=now,
+                    )
+                    .order_by('pk')
+                    .first()
+                )
+                precheck_coupon = CouponCode.objects.select_for_update().get(pk=payment_session.coupon_id)
+                if precheck_reservation is None:
+                    raise LateCouponReservationPayment(
+                        'Verified payment cannot finalize because coupon reservation is missing or expired.'
+                    )
+                if precheck_coupon.is_accounting_frozen:
+                    raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
+                if not (precheck_coupon.valid_from <= now <= precheck_coupon.valid_to):
+                    raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
 
             if Order.objects.filter(payment_ref_num=result['payment_ref_num']).exists():
                 raise IntegrityError('SEP RefNum was already used for another order.')
@@ -1102,12 +1344,72 @@ def payment_callback_view(request):
                 )
 
             if order.coupon:
-                type(order.coupon).objects.filter(pk=order.coupon_id).update(used_count=F('used_count') + 1)
+                from apps.orders.coupon_accounting import (
+                    CouponAccountingConflict,
+                    CouponAccountingMismatch,
+                    consume_reservation,
+                )
+
+                now = timezone.now()
+                reservation = (
+                    CouponReservation.objects.select_for_update()
+                    .filter(
+                        coupon=order.coupon,
+                        session=payment_session,
+                        status=CouponReservation.Status.RESERVED,
+                        is_accounting_authority=True,
+                        accounting_session_key=f'session:{payment_session.pk}',
+                        expires_at__gt=now,
+                    )
+                    .order_by('pk')
+                    .first()
+                )
+                if reservation is None:
+                    terminal_reservation = (
+                        CouponReservation.objects.select_for_update()
+                        .filter(
+                            coupon=order.coupon,
+                            session=payment_session,
+                            is_accounting_authority=True,
+                            accounting_session_key=f'session:{payment_session.pk}',
+                        )
+                        .order_by('pk')
+                        .first()
+                    )
+                    provider_reference = (
+                        result.get('payment_ref_num')
+                        or result.get('ref_id')
+                        or payment_session.session_key
+                    )
+                _record_late_coupon_payment(
+                    payment_session,
+                    terminal_reservation,
+                    provider=payment_session.payment_method,
+                    provider_reference=provider_reference,
+                )
+                raise LateCouponReservationPayment(
+                    'Verified payment cannot finalize because coupon reservation is missing or expired.'
+                )
+
+                coupon = type(order.coupon).objects.select_for_update().get(pk=order.coupon_id)
+                if coupon.is_accounting_frozen:
+                    raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
+                if not (coupon.valid_from <= now <= coupon.valid_to):
+                    raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
+
+                try:
+                    consume_reservation(reservation.pk, order_id=order.pk)
+                except (CouponAccountingConflict, CouponAccountingMismatch) as exc:
+                    raise CouponAccountingConflict(str(exc)) from exc
 
             payment_session.status = PaymentSession.Status.COMPLETED
             payment_session.order = order
             payment_session.save(update_fields=['status', 'order', 'updated_at'])
             transaction.on_commit(lambda o_id=order.id: notify_admin_new_order(o_id))
+    except LateCouponReservationPayment as exc:
+        logger.warning('Late coupon reservation payment: %s', exc)
+        request.session['pending_payment_session'] = payment_session.session_key
+        return redirect('orders:payment_failure')
     except IntegrityError:
         return redirect('orders:payment_failure')
     except (DatabaseError, ValueError) as exc:
@@ -1869,9 +2171,11 @@ def reconcile_pending_direct_payment(
     payment,
     *,
     allow_pending_verify=True,
-    expire_after_minutes=60,
+    expire_after_minutes=None,
 ):
     """Query gateway status for a pending DirectPayment and verify/settle or fail it."""
+    if expire_after_minutes is None:
+        expire_after_minutes = settings.PAYMENT_SESSION_EXPIRY_MINUTES
     if payment.status == DirectPayment.Status.COMPLETED:
         return 'completed', payment, 'پرداخت قبلاً ثبت و تأیید شده است.'
     if payment.status in (DirectPayment.Status.FAILED, DirectPayment.Status.CANCELLED):
