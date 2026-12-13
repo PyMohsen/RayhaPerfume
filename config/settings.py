@@ -405,6 +405,52 @@ except (TypeError, ValueError) as exc:
 if COUPON_RESERVATION_EXPIRY_BATCH_LIMIT <= 0:
     raise ImproperlyConfigured('COUPON_RESERVATION_EXPIRY_BATCH_LIMIT must be positive.')
 
+# Payment reconciliation windows and the explicit stale-unverified-session policy.
+try:
+    PAYMENT_RECONCILIATION_MIN_AGE_MINUTES = int(
+        os.getenv('PAYMENT_RECONCILIATION_MIN_AGE_MINUTES', '2')
+    )
+except (TypeError, ValueError) as exc:
+    raise ImproperlyConfigured(
+        'PAYMENT_RECONCILIATION_MIN_AGE_MINUTES must be an integer.'
+    ) from exc
+if PAYMENT_RECONCILIATION_MIN_AGE_MINUTES < 0:
+    raise ImproperlyConfigured(
+        'PAYMENT_RECONCILIATION_MIN_AGE_MINUTES must be non-negative.'
+    )
+
+try:
+    PAYMENT_RECONCILIATION_MAX_AGE_MINUTES = int(
+        os.getenv('PAYMENT_RECONCILIATION_MAX_AGE_MINUTES', '1440')
+    )
+except (TypeError, ValueError) as exc:
+    raise ImproperlyConfigured(
+        'PAYMENT_RECONCILIATION_MAX_AGE_MINUTES must be an integer.'
+    ) from exc
+if PAYMENT_RECONCILIATION_MAX_AGE_MINUTES < PAYMENT_RECONCILIATION_MIN_AGE_MINUTES:
+    raise ImproperlyConfigured(
+        'PAYMENT_RECONCILIATION_MAX_AGE_MINUTES must be greater than or equal to '
+        'PAYMENT_RECONCILIATION_MIN_AGE_MINUTES.'
+    )
+
+# There is deliberately no implicit fallback: reconcile callers must choose
+# either to retain stale unverified sessions or to expire them locally under
+# the documented evidence preconditions.
+if 'STALE_UNVERIFIED_SESSION_POLICY' not in os.environ:
+    raise ImproperlyConfigured(
+        'STALE_UNVERIFIED_SESSION_POLICY must be explicitly configured as '
+        "'retain' or 'expire_local'."
+    )
+STALE_UNVERIFIED_SESSION_POLICY = os.getenv(
+    'STALE_UNVERIFIED_SESSION_POLICY', ''
+).strip().lower()
+if not STALE_UNVERIFIED_SESSION_POLICY:
+    raise ImproperlyConfigured('STALE_UNVERIFIED_SESSION_POLICY must not be empty.')
+if STALE_UNVERIFIED_SESSION_POLICY not in {'retain', 'expire_local'}:
+    raise ImproperlyConfigured(
+        "STALE_UNVERIFIED_SESSION_POLICY must be 'retain' or 'expire_local'."
+    )
+
 if IS_PRODUCTION and not PAYMENT_RESULT_GRANT_ENABLED:
     warnings.warn(
         'PAYMENT_RESULT_GRANT_ENABLED is disabled: anonymous payment results will require login.',

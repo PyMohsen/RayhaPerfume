@@ -2520,9 +2520,18 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
         self.assertIsNotNone(ps_complete.order)
         self.assertEqual(ps_reverted.status, PaymentSession.Status.FAILED)
         self.assertEqual(ps_timeout.status, PaymentSession.Status.PENDING)
-        self.assertEqual(ps_expired.status, PaymentSession.Status.FAILED)
+        # Unknown provider status never expires a session by age alone.
+        self.assertEqual(ps_expired.status, PaymentSession.Status.PENDING)
+        from apps.orders.models import PaymentReconciliationCase
+        self.assertTrue(
+            PaymentReconciliationCase.objects.filter(
+                session=ps_expired,
+                case_type=PaymentReconciliationCase.CaseType.PROVIDER_STATUS_UNAVAILABLE,
+                status=PaymentReconciliationCase.Status.OPEN,
+            ).exists()
+        )
         self.assertEqual(dp_complete.status, DirectPayment.Status.COMPLETED)
-        self.assertIn('sessions(checked=4, completed=1, failed=2, pending=1)', out.getvalue())
+        self.assertIn('sessions(checked=4, completed=1, failed=1, pending=2', out.getvalue())
 
     @override_settings(DEBUG=True, SNAPPPAY_MOCK_MODE=True, SNAPPPAY_BASE_URL='')
     def test_check_pending_payments_does_not_auto_approve_unpaid_mock_session(self):

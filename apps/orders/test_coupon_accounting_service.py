@@ -368,9 +368,9 @@ class ReleaseTests(CouponAccountingServiceTestCase):
 
 
 class ExpiryTests(CouponAccountingServiceTestCase):
-    def test_expiry_uses_persisted_timestamp_and_is_idempotent(self):
+    def test_expiry_uses_persisted_grace_timestamp_and_is_idempotent(self):
         now = timezone.now()
-        reservation = self.make_reserved(expires_at=now - timedelta(seconds=1))
+        reservation = self.make_reserved(grace_until=now - timedelta(seconds=1))
         self.coupon.reserved_count = 1
         self.coupon.save(update_fields=['reserved_count'])
 
@@ -387,7 +387,7 @@ class ExpiryTests(CouponAccountingServiceTestCase):
 
     def test_expiry_before_timestamp_is_noop(self):
         now = timezone.now()
-        reservation = self.make_reserved(expires_at=now + timedelta(seconds=30))
+        reservation = self.make_reserved(grace_until=now + timedelta(seconds=30))
         self.coupon.reserved_count = 1
         self.coupon.save(update_fields=['reserved_count'])
 
@@ -398,9 +398,9 @@ class ExpiryTests(CouponAccountingServiceTestCase):
         self.assertEqual(reservation.status, CouponReservation.Status.RESERVED)
         self.assertEqual(self.coupon.reserved_count, 1)
 
-    def test_due_expiry_batch_uses_reservation_timestamp_only(self):
+    def test_due_expiry_batch_uses_reservation_grace_timestamp_only(self):
         now = timezone.now()
-        reservation = self.make_reserved(expires_at=now - timedelta(minutes=1))
+        reservation = self.make_reserved(grace_until=now - timedelta(minutes=1))
         self.coupon.reserved_count = 1
         self.coupon.save(update_fields=['reserved_count'])
 
@@ -551,7 +551,7 @@ class TransactionRollbackTests(CouponAccountingServiceTestCase):
 
     def test_expiry_audit_failure_rolls_back_all_mutations(self):
         now = timezone.now()
-        reservation = self.make_reserved(expires_at=now - timedelta(seconds=1))
+        reservation = self.make_reserved(grace_until=now - timedelta(seconds=1))
         self.coupon.reserved_count = 1
         self.coupon.save(update_fields=['reserved_count'])
         session_key = reservation.accounting_session_key
@@ -570,7 +570,7 @@ class TransactionRollbackTests(CouponAccountingServiceTestCase):
 
     def test_expiry_reservation_save_failure_rolls_back_counters(self):
         now = timezone.now()
-        reservation = self.make_reserved(expires_at=now - timedelta(seconds=1))
+        reservation = self.make_reserved(grace_until=now - timedelta(seconds=1))
         self.coupon.reserved_count = 1
         self.coupon.save(update_fields=['reserved_count'])
 

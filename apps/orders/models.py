@@ -1736,6 +1736,10 @@ class PaymentReconciliationCase(models.Model):
             'late_payment_after_terminal_reservation',
             'Late payment after terminal reservation',
         )
+        PROVIDER_STATUS_UNAVAILABLE = (
+            'provider_status_unavailable',
+            'Provider status unavailable',
+        )
         OTHER = 'other', 'Other'
 
     class Status(models.TextChoices):

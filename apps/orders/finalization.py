@@ -22,6 +22,7 @@ from apps.products.models import PerfumeVariant
 
 from .models import (
     CheckoutSnapshot,
+    CouponCode,
     CouponReservation,
     FinancialEvidence,
     Order,
@@ -432,6 +433,60 @@ def finalize_verified_session_payment(
             )
             raise FinalizationEvidenceError('Payment method does not match snapshot.')
 
+        # If the snapshot carries a coupon, serialize coupon lifecycle before
+        # stock or order mutation. Keep CouponCode before CouponReservation.
+        prelocked_reservation = None
+        prelocked_coupon = None
+        if coupon_id is not None:
+            from apps.orders.coupon_accounting import (
+                CouponAccountingConflict,
+                validate_accounting_invariant,
+            )
+
+            prelocked_coupon = CouponCode.objects.select_for_update().get(pk=coupon_id)
+            validate_accounting_invariant(prelocked_coupon)
+            if prelocked_coupon.is_accounting_frozen:
+                raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
+
+            now = timezone.now()
+            if not (prelocked_coupon.valid_from <= now <= prelocked_coupon.valid_to):
+                raise CouponAccountingConflict('Coupon is outside valid-from/valid-to range.')
+
+            prelocked_reservation = (
+                CouponReservation.objects.select_for_update()
+                .filter(
+                    coupon_id=coupon_id,
+                    session=locked,
+                    status=CouponReservation.Status.RESERVED,
+                    is_accounting_authority=True,
+                    accounting_session_key=f'session:{locked.pk}',
+                    expires_at__gt=now,
+                )
+                .order_by('pk')
+                .first()
+            )
+            if prelocked_reservation is None:
+                terminal_reservation = (
+                    CouponReservation.objects.select_for_update()
+                    .filter(
+                        coupon_id=coupon_id,
+                        session=locked,
+                        is_accounting_authority=True,
+                        accounting_session_key=f'session:{locked.pk}',
+                    )
+                    .order_by('pk')
+                    .first()
+                )
+                _record_blocked(
+                    locked,
+                    case_type=PaymentReconciliationCase.CaseType.LATE_PAYMENT_AFTER_TERMINAL_RESERVATION,
+                    summary='Verified payment cannot finalize because coupon reservation is missing or expired.',
+                    details={'provider_reference': evidence.provider_reference, 'coupon_id': coupon_id},
+                    evidence=evidence,
+                    reservation=terminal_reservation,
+                )
+                raise FinalizationConflict('Verified payment cannot finalize because coupon reservation is missing or expired.')
+
         # Lock variants in deterministic order before stock mutation.
         variant_ids = [item['variant_id'] for item in content['items']]
         variants = {
@@ -492,19 +547,7 @@ def finalize_verified_session_payment(
                 consume_reservation,
             )
             now = timezone.now()
-            reservation = (
-                CouponReservation.objects.select_for_update()
-                .filter(
-                    coupon_id=order.coupon_id,
-                    session=locked,
-                    status=CouponReservation.Status.RESERVED,
-                    is_accounting_authority=True,
-                    accounting_session_key=f'session:{locked.pk}',
-                    expires_at__gt=now,
-                )
-                .order_by('pk')
-                .first()
-            )
+            reservation = prelocked_reservation
             if reservation is None:
                 terminal_reservation = (
                     CouponReservation.objects.select_for_update()
@@ -527,8 +570,9 @@ def finalize_verified_session_payment(
                 )
                 raise FinalizationConflict('Verified payment cannot finalize because coupon reservation is missing or expired.')
 
-            from .models import CouponCode
-            coupon = CouponCode.objects.select_for_update().get(pk=order.coupon_id)
+            coupon = prelocked_coupon
+            if coupon is None:
+                coupon = CouponCode.objects.select_for_update().get(pk=order.coupon_id)
             if coupon.is_accounting_frozen:
                 raise CouponAccountingConflict('Frozen coupon cannot be consumed.')
             if not (coupon.valid_from <= now <= coupon.valid_to):

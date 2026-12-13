@@ -4,7 +4,7 @@ This module intentionally implements no checkout reservation creation, successor
 recovery, TTL calculation, usage-limit increase, or payment finalization.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Optional
 
@@ -657,8 +657,155 @@ def release_reservation(reservation_id: int, *, reason: str) -> AccountingResult
         return AccountingResult(action='released', reservation=reservation, coupon=coupon)
 
 
+@dataclass
+class ExpireReport:
+    """Outcome of one bounded expiry pass.
+
+    Each candidate is processed in its own transaction and failures are isolated
+    so a single inconsistent row cannot abort the whole batch.
+    """
+
+    expired_ids: list = field(default_factory=list)
+    skipped_ids: list = field(default_factory=list)
+    case_ids: list = field(default_factory=list)
+    errors: list = field(default_factory=list)
+
+    @property
+    def expired(self) -> int:
+        return len(self.expired_ids)
+
+    @property
+    def skipped(self) -> int:
+        return len(self.skipped_ids)
+
+    @property
+    def cases(self) -> int:
+        return len(self.case_ids)
+
+
+def _advisory_session_state(reservation: CouponReservation):
+    """Non-locking read of the linked session's authoritative flags."""
+    if not reservation.session_id:
+        return None
+    return (
+        PaymentSession.objects.filter(pk=reservation.session_id)
+        .values('status', 'order_id', 'cancel_intent_status')
+        .first()
+    )
+
+
+def _reservation_state_conflict(reservation: CouponReservation, session_state) -> bool:
+    """Detect a linked or completed session while a reservation is still reserved."""
+    if reservation.order_id is not None:
+        return True
+    if session_state is None:
+        return False
+    if session_state['status'] == PaymentSession.Status.COMPLETED:
+        return True
+    return session_state['order_id'] is not None
+
+
+def _ensure_state_conflict_case(
+    *, coupon: CouponCode, reservation: CouponReservation, session_state
+) -> tuple[CouponAccountingCase, bool]:
+    """Insert-or-read the deterministic conflict case without locking an existing case."""
+    key = f'reservation:{reservation.pk}:{CouponAccountingCase.CaseType.RESERVATION_STATE_CONFLICT}'
+    existing = CouponAccountingCase.objects.filter(open_case_key=key).first()
+    if existing is not None:
+        return existing, False
+
+    case = CouponAccountingCase(
+        coupon=coupon,
+        session_id=reservation.session_id,
+        subject_reservation=reservation,
+        case_type=CouponAccountingCase.CaseType.RESERVATION_STATE_CONFLICT,
+        status=CouponAccountingCase.Status.OPEN,
+        summary='Reservation is still reserved while its session/order is linked or completed.',
+        details={
+            'reservation_id': reservation.pk,
+            'session_id': reservation.session_id,
+            'reservation_order_id': reservation.order_id,
+            'session_status': session_state['status'] if session_state else None,
+            'session_order_id': session_state['order_id'] if session_state else None,
+        },
+    )
+    case.full_clean()
+    try:
+        case.save()
+    except IntegrityError:
+        return CouponAccountingCase.objects.get(open_case_key=key), False
+    return case, True
+
+
+def _expire_locked_reservation(
+    *, coupon: CouponCode, reservation: CouponReservation, now
+) -> tuple[str, Optional[CouponAccountingCase]]:
+    """Apply terminal expiry to an already-locked, still-eligible reservation."""
+    before_reserved = _mutate_expiry(coupon)
+
+    reservation.status = CouponReservation.Status.EXPIRED
+    reservation.expired_at = now
+    reservation.release_reason = CouponReservation.ReleaseReason.SESSION_EXPIRED
+    reservation.save(update_fields=['status', 'expired_at', 'release_reason'])
+
+    append_accounting_audit(
+        coupon=coupon,
+        event=CouponAccountingAuditLog.Event.RESERVATION_EXPIRED,
+        session=reservation.session,
+        reservation=reservation,
+        reason='Reservation grace window elapsed without a completed or linked session.',
+        before_reserved_count=before_reserved,
+        after_reserved_count=coupon.reserved_count,
+    )
+    return 'expired', None
+
+
+def _lock_and_handle_conflict(
+    *, reservation: CouponReservation, coupon: CouponCode, now
+) -> Optional[tuple[str, Optional[CouponAccountingCase]]]:
+    """Return a terminal/handled result, or None when normal expiry may continue."""
+    if reservation.status == CouponReservation.Status.EXPIRED:
+        return 'already_expired', None
+    if reservation.status == CouponReservation.Status.RELEASED:
+        return 'already_released', None
+    if reservation.status == CouponReservation.Status.CONSUMED:
+        return 'already_consumed', None
+    if reservation.status != CouponReservation.Status.RESERVED:
+        raise CouponAccountingConflict('Unknown or unsupported reservation state.')
+    if not reservation.is_accounting_authority:
+        return 'not_authority', None
+    if reservation.counted_in_used_count:
+        return 'counted_terminal', None
+
+    if reservation.grace_until is None:
+        return 'not_expired', None
+    if now < reservation.grace_until:
+        return 'not_expired', None
+
+    session_state = _advisory_session_state(reservation)
+    if _reservation_state_conflict(reservation, session_state):
+        case, created = _ensure_state_conflict_case(
+            coupon=coupon, reservation=reservation, session_state=session_state
+        )
+        if created:
+            append_accounting_audit(
+                coupon=coupon,
+                event=CouponAccountingAuditLog.Event.CASE_OPENED,
+                session=reservation.session,
+                reservation=reservation,
+                case=case,
+                reason='Expiry detected a linked/completed session and did not mutate accounting state.',
+            )
+        return 'reservation_state_conflict', case
+    return None
+
+
 def expire_reservation(reservation_id: int) -> AccountingResult:
-    """Expire one existing reserved row using server time and persisted expires_at."""
+    """Expire one reserved row after grace using the hardened policy.
+
+    Locks ``CouponCode`` then ``CouponReservation`` only. The linked
+    ``PaymentSession`` is read without a lock.
+    """
     now = timezone.now()
     with transaction.atomic():
         reservation_stub = (
@@ -675,23 +822,14 @@ def expire_reservation(reservation_id: int) -> AccountingResult:
         validate_authority_keys(reservation)
         validate_accounting_invariant(coupon)
 
-        if reservation.status == CouponReservation.Status.EXPIRED:
-            return AccountingResult(action='already_expired', reservation=reservation, coupon=coupon)
-        if reservation.status == CouponReservation.Status.CONSUMED:
-            raise CouponAccountingConflict(
-                'Consumed reservation is terminal and cannot expire.'
+        handled = _lock_and_handle_conflict(
+            reservation=reservation, coupon=coupon, now=now
+        )
+        if handled is not None:
+            action, case = handled
+            return AccountingResult(
+                action=action, reservation=reservation, coupon=coupon, case=case
             )
-        if reservation.status == CouponReservation.Status.RELEASED:
-            return AccountingResult(action='already_released', reservation=reservation, coupon=coupon)
-        if reservation.status != CouponReservation.Status.RESERVED:
-            raise CouponAccountingConflict('Unknown or unsupported reservation state.')
-
-        if reservation.expires_at is None:
-            raise CouponAccountingMismatch(
-                'Reserved row has no persisted expires_at.'
-            )
-        if now < reservation.expires_at:
-            return AccountingResult(action='not_expired', reservation=reservation, coupon=coupon)
 
         if coupon.reserved_count <= 0:
             case = _find_or_create_mismatch_case(
@@ -712,74 +850,72 @@ def expire_reservation(reservation_id: int) -> AccountingResult:
             )
             return AccountingResult(action='expiry_blocked', reservation=reservation, coupon=coupon, case=case)
 
-        before_reserved = _mutate_expiry(coupon)
-
-        reservation.status = CouponReservation.Status.EXPIRED
-        reservation.expired_at = now
-        reservation.save(update_fields=['status', 'expired_at'])
-
-        append_accounting_audit(
-            coupon=coupon,
-            event=CouponAccountingAuditLog.Event.RESERVATION_EXPIRED,
-            session=reservation.session,
-            reservation=reservation,
-            reason='Persisted reservation expiry elapsed.',
-            before_reserved_count=before_reserved,
-            after_reserved_count=coupon.reserved_count,
-        )
+        _expire_locked_reservation(coupon=coupon, reservation=reservation, now=now)
         return AccountingResult(action='expired', reservation=reservation, coupon=coupon)
 
 
-def expire_due_reservations(*, limit: Optional[int] = None) -> dict:
-    """Expire a bounded batch using CouponCode -> sorted reservation IDs."""
-    if limit is None:
-        limit = settings.COUPON_RESERVATION_EXPIRY_BATCH_LIMIT
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-        raise CouponAccountingMismatch('Expiry batch limit must be a positive integer.')
+def _resolve_batch_size(batch_size: Optional[int]) -> int:
+    if batch_size is None:
+        batch_size = settings.COUPON_RESERVATION_EXPIRY_BATCH_LIMIT
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size <= 0:
+        raise CouponAccountingMismatch('Expiry batch size must be a positive integer.')
+    return batch_size
 
-    now = timezone.now()
-    expired = 0
-    skipped = 0
+
+def expire_due(*, now=None, batch_size: Optional[int] = None) -> ExpireReport:
+    """Expire eligible reserved authority reservations in bounded batches.
+
+    Candidate discovery is non-locking. Each candidate is processed in its own
+    short transaction, locking ``CouponCode`` (rank 5) and then
+    ``CouponReservation`` (rank 6). ``PaymentSession`` is never locked.
+    """
+    batch_size = _resolve_batch_size(batch_size)
+    if now is None:
+        now = timezone.now()
+
+    report = ExpireReport()
 
     candidate_ids = list(
         CouponReservation.objects.filter(
             status=CouponReservation.Status.RESERVED,
-            expires_at__isnull=False,
-            expires_at__lte=now,
-        ).order_by('coupon_id', 'pk').values_list('pk', flat=True)[:limit]
+            is_accounting_authority=True,
+            counted_in_used_count=False,
+            grace_until__isnull=False,
+            grace_until__lte=now,
+        )
+        .order_by('pk')
+        .values_list('pk', flat=True)[:batch_size]
     )
 
-    coupon_ids = list(
-        CouponReservation.objects.filter(pk__in=candidate_ids)
-        .order_by('coupon_id')
-        .values_list('coupon_id', flat=True)
-        .distinct()
-    )
-
-    for coupon_id in coupon_ids:
-        with transaction.atomic():
-            coupon = CouponCode.objects.select_for_update().get(pk=coupon_id)
-            reservation_ids = sorted(
-                CouponReservation.objects.filter(
-                    pk__in=candidate_ids,
-                    coupon=coupon,
-                ).values_list('pk', flat=True)
-            )
-            rows = (
-                CouponReservation.objects.select_for_update()
-                .filter(pk__in=reservation_ids)
-                .order_by('pk')
-            )
-            for reservation in rows:
-                if reservation.status != CouponReservation.Status.RESERVED:
-                    skipped += 1
-                    continue
-                if reservation.expires_at is None or reservation.expires_at > now:
-                    skipped += 1
-                    continue
+    for reservation_id in candidate_ids:
+        try:
+            with transaction.atomic():
+                reservation_stub = (
+                    CouponReservation.objects.only('coupon_id').get(pk=reservation_id)
+                )
+                coupon = CouponCode.objects.select_for_update().get(
+                    pk=reservation_stub.coupon_id
+                )
+                reservation = (
+                    CouponReservation.objects.select_for_update()
+                    .select_related('coupon', 'session')
+                    .get(pk=reservation_id, coupon=coupon)
+                )
 
                 validate_authority_keys(reservation)
                 validate_accounting_invariant(coupon)
+
+                handled = _lock_and_handle_conflict(
+                    reservation=reservation, coupon=coupon, now=now
+                )
+                if handled is not None:
+                    action, case = handled
+                    if action == 'reservation_state_conflict' and case is not None:
+                        if case.pk not in report.case_ids:
+                            report.case_ids.append(case.pk)
+                    else:
+                        report.skipped_ids.append(reservation_id)
+                    continue
 
                 if coupon.reserved_count <= 0:
                     case = _find_or_create_mismatch_case(
@@ -798,28 +934,30 @@ def expire_due_reservations(*, limit: Optional[int] = None) -> dict:
                         session=reservation.session,
                         reason='Expiry did not change counters because reserved_count was inconsistent.',
                     )
-                    skipped += 1
+                    if case.pk not in report.case_ids:
+                        report.case_ids.append(case.pk)
+                    report.skipped_ids.append(reservation_id)
                     continue
 
-                before_reserved = coupon.reserved_count
-                coupon.reserved_count -= 1
-                coupon.save(update_fields=['reserved_count'])
-
-                reservation.status = CouponReservation.Status.EXPIRED
-                reservation.expired_at = now
-                reservation.save(update_fields=['status', 'expired_at'])
-
-                append_accounting_audit(
-                    coupon=coupon,
-                    event=CouponAccountingAuditLog.Event.RESERVATION_EXPIRED,
-                    session=reservation.session,
-                    reservation=reservation,
-                    reason='Persisted reservation expiry elapsed.',
-                    before_reserved_count=before_reserved,
-                    after_reserved_count=coupon.reserved_count,
+                _expire_locked_reservation(
+                    coupon=coupon, reservation=reservation, now=now
                 )
-                expired += 1
+                report.expired_ids.append(reservation_id)
+        except Exception as exc:  # noqa: BLE001 - isolate one candidate's failure
+            report.errors.append({'reservation_id': reservation_id, 'error': str(exc)})
+            report.skipped_ids.append(reservation_id)
 
-    return {'expired': expired, 'skipped': skipped}
+    return report
+
+
+def expire_due_reservations(*, limit: Optional[int] = None) -> dict:
+    """Compatibility wrapper returning the historical counter dictionary."""
+    report = expire_due(batch_size=limit)
+    return {
+        'expired': report.expired,
+        'skipped': report.skipped,
+        'cases': report.cases,
+        'errors': report.errors,
+    }
 
 
