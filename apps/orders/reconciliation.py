@@ -32,6 +32,7 @@ from .coupon_accounting import (
     CouponAccountingConflict,
     CouponAccountingMismatch,
     append_accounting_audit,
+    locked_reservation_queryset,
     release_reservation,
 )
 from .eitaayar import (
@@ -1188,10 +1189,8 @@ def expire_stale_unverified_session(
             coupon = CouponCode.objects.select_for_update().get(
                 pk=reservation.coupon_id
             )
-            reservation = (
-                CouponReservation.objects.select_for_update()
-                .select_related('coupon', 'session')
-                .get(pk=reservation.pk, coupon=coupon)
+            reservation = locked_reservation_queryset().get(
+                pk=reservation.pk, coupon=coupon
             )
             blocking_case = CouponAccountingCase.objects.filter(
                 subject_reservation=reservation,

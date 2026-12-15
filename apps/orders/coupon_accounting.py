@@ -39,6 +39,23 @@ class AccountingResult:
     case: Optional[CouponAccountingCase] = None
 
 
+def locked_reservation_queryset(*, include_order: bool = False):
+    """Lock only the reservation row.
+
+    ``session`` and ``order`` are nullable FKs, so ``select_related()`` creates
+    LEFT OUTER JOINs. Plain ``select_for_update()`` would also lock those
+    nullable joined rows and PostgreSQL rejects that query. Related rows are
+    locked explicitly where needed before this queryset is used.
+    """
+    related = ['coupon', 'session']
+    if include_order:
+        related.append('order')
+    return (
+        CouponReservation.objects.select_for_update(of=('self',))
+        .select_related(*related)
+    )
+
+
 def validate_accounting_invariant(coupon: CouponCode) -> None:
     """Reject already-over-limit counter state without repairing it."""
     if coupon.used_count < 0 or coupon.reserved_count < 0:
@@ -475,10 +492,8 @@ def consume_reservation(reservation_id: int, *, order_id: int) -> AccountingResu
             session = None
         order = Order.objects.select_for_update().get(pk=order_id)
         coupon = CouponCode.objects.select_for_update().get(pk=reservation_stub.coupon_id)
-        reservation = (
-            CouponReservation.objects.select_for_update()
-            .select_related('coupon', 'session', 'order')
-            .get(pk=reservation_id, coupon=coupon)
+        reservation = locked_reservation_queryset(include_order=True).get(
+            pk=reservation_id, coupon=coupon
         )
 
         if reservation.coupon_id != coupon.pk:
@@ -598,10 +613,8 @@ def release_reservation(reservation_id: int, *, reason: str) -> AccountingResult
         if reservation_stub.session_id:
             PaymentSession.objects.select_for_update().get(pk=reservation_stub.session_id)
         coupon = CouponCode.objects.select_for_update().get(pk=reservation_stub.coupon_id)
-        reservation = (
-            CouponReservation.objects.select_for_update()
-            .select_related('coupon', 'session', 'order')
-            .get(pk=reservation_id, coupon=coupon)
+        reservation = locked_reservation_queryset(include_order=True).get(
+            pk=reservation_id, coupon=coupon
         )
 
         validate_authority_keys(reservation)
@@ -813,10 +826,8 @@ def expire_reservation(reservation_id: int) -> AccountingResult:
             .get(pk=reservation_id)
         )
         coupon = CouponCode.objects.select_for_update().get(pk=reservation_stub.coupon_id)
-        reservation = (
-            CouponReservation.objects.select_for_update()
-            .select_related('coupon', 'session')
-            .get(pk=reservation_id, coupon=coupon)
+        reservation = locked_reservation_queryset().get(
+            pk=reservation_id, coupon=coupon
         )
 
         validate_authority_keys(reservation)
@@ -896,10 +907,8 @@ def expire_due(*, now=None, batch_size: Optional[int] = None) -> ExpireReport:
                 coupon = CouponCode.objects.select_for_update().get(
                     pk=reservation_stub.coupon_id
                 )
-                reservation = (
-                    CouponReservation.objects.select_for_update()
-                    .select_related('coupon', 'session')
-                    .get(pk=reservation_id, coupon=coupon)
+                reservation = locked_reservation_queryset().get(
+                    pk=reservation_id, coupon=coupon
                 )
 
                 validate_authority_keys(reservation)

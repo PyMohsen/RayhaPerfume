@@ -18,6 +18,7 @@ from apps.orders.coupon_accounting import (
     expire_due,
     expire_due_reservations,
     expire_reservation,
+    release_reservation,
 )
 from apps.orders.models import (
     CouponAccountingAuditLog,
@@ -799,6 +800,19 @@ class PostgreSQLCouponConcurrencyTests(TransactionTestCase):
             self.coupon.reserved_count + self.coupon.used_count,
             self.coupon.usage_limit,
         )
+
+    def test_release_reservation_succeeds_with_nullable_order_join(self):
+        _, reservation = self._make_session_and_reservation()
+
+        result = release_reservation(
+            reservation.pk,
+            reason=CouponReservation.ReleaseReason.SESSION_FAILED,
+        )
+
+        self.assertEqual(result.action, 'released')
+        reservation.refresh_from_db()
+        self.assertEqual(reservation.status, CouponReservation.Status.RELEASED)
+        self._assert_coupon_invariants()
 
     def test_expiry_vs_reservation_consumption_exactly_one_terminal_transition(self):
         session, reservation = self._make_session_and_reservation()

@@ -135,6 +135,15 @@ def _user_can_view_payment(user, owner_id):
     )
 
 
+def _payment_failure_redirect(payment_session):
+    """Send users to the terminal failure page with the session identifier.
+
+    If background reconciliation later finalizes a genuinely paid session, the
+    failure page can redirect the visitor to the real success result.
+    """
+    query = urlencode({'session': payment_session.session_key})
+    return redirect(f"{reverse('orders:payment_failure')}?{query}")
+
 
 GATEWAY_TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
 
@@ -759,7 +768,7 @@ def payment_callback_view(request):
     if payment_session.payment_method == Order.PaymentMethod.SNAPPPAY:
         if payment_session.status == PaymentSession.Status.FAILED:
             _restore_snapppay_cart(request, payment_session)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
 
         snapp_state = callback_data.get('state', '').strip().upper()
         amount = callback_data.get('amount', '').strip()
@@ -779,7 +788,7 @@ def payment_callback_view(request):
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
             _restore_snapppay_cart(request, payment_session)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
 
         def _complete_snapppay():
             return _verify_with_callback_retries(
@@ -790,20 +799,20 @@ def payment_callback_view(request):
             order = _complete_snapppay()
         except LateCouponReservationPayment as exc:
             logger.warning('Late coupon reservation payment: %s', exc)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except (FinalizationConflict, FinalizationEvidenceError) as exc:
             logger.warning('SnappPay finalization blocked for session %s: %s', payment_session.session_key, exc)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except SnappPayTimeoutError as exc:
             logger.warning('SnappPay verification/settlement still unavailable for session %s: %s', payment_session.session_key, exc)
             _restore_snapppay_cart(request, payment_session)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except SnappPayTerminalError as exc:
             logger.error('SnappPay terminal failure for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
             _restore_snapppay_cart(request, payment_session)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except SnappPayError as exc:
             if _is_retryable_provider_error(exc):
                 logger.warning('SnappPay verification/settlement still unavailable for session %s: %s', payment_session.session_key, exc)
@@ -812,11 +821,11 @@ def payment_callback_view(request):
                 payment_session.status = PaymentSession.Status.FAILED
                 payment_session.save(update_fields=['status', 'updated_at'])
             _restore_snapppay_cart(request, payment_session)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except (DatabaseError, ValueError) as exc:
             logger.exception('SnappPay order creation failed for session %s: %s', payment_session.session_key, exc)
             _restore_snapppay_cart(request, payment_session)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
 
         try:
             Cart(request).clear()
@@ -844,7 +853,7 @@ def payment_callback_view(request):
         ):
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
 
         def _complete_torobpay():
             return _verify_with_callback_retries(
@@ -855,15 +864,15 @@ def payment_callback_view(request):
             order = _complete_torobpay()
         except LateCouponReservationPayment as exc:
             logger.warning('Late coupon reservation payment: %s', exc)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except (FinalizationConflict, FinalizationEvidenceError) as exc:
             logger.warning('TorobPay finalization blocked for session %s: %s', payment_session.session_key, exc)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except TorobPayTerminalError as exc:
             logger.error('TorobPay terminal failure for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except TorobPayError as exc:
             if _is_retryable_provider_error(exc):
                 logger.warning('TorobPay verification/settlement still unavailable for session %s: %s', payment_session.session_key, exc)
@@ -871,10 +880,10 @@ def payment_callback_view(request):
                 logger.error('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
                 payment_session.status = PaymentSession.Status.FAILED
                 payment_session.save(update_fields=['status', 'updated_at'])
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
         except (DatabaseError, ValueError) as exc:
             logger.exception('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
-            return redirect('orders:payment_failure')
+            return _payment_failure_redirect(payment_session)
 
         try:
             Cart(request).clear()
@@ -885,25 +894,25 @@ def payment_callback_view(request):
         return redirect('orders:payment_result', order_number=order.order_number)
 
     if payment_session.payment_method != Order.PaymentMethod.SEP:
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
 
     # اگر کاربر انصراف داده یا درگاه SEP خطا برگرداند باشد
     if state != 'OK' or not ref_num:
         payment_session.status = PaymentSession.Status.FAILED
         payment_session.save(update_fields=['status', 'updated_at'])
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
 
     callback_terminal = callback_data.get('TerminalId')
     if callback_terminal and str(callback_terminal) != str(settings.SEP_TERMINAL_ID):
         payment_session.status = PaymentSession.Status.FAILED
         payment_session.save(update_fields=['status', 'updated_at'])
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
 
     result = SepPaymentService().verify_payment(ref_num=ref_num, amount=payment_session.final_price)
     if not result['success']:
         payment_session.status = PaymentSession.Status.FAILED
         payment_session.save(update_fields=['status', 'updated_at'])
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
 
     try:
         verified_amount_rial = result.get('amount_rial')
@@ -924,15 +933,15 @@ def payment_callback_view(request):
         )
     except LateCouponReservationPayment as exc:
         logger.warning('Late coupon reservation payment: %s', exc)
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
     except (FinalizationConflict, FinalizationEvidenceError) as exc:
         logger.warning('SEP finalization blocked for session %s: %s', payment_session.session_key, exc)
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
     except IntegrityError:
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
     except (DatabaseError, ValueError) as exc:
         logger.exception('Could not create order for session %s: %s', payment_session.session_key, exc)
-        return redirect('orders:payment_failure')
+        return _payment_failure_redirect(payment_session)
 
     try:
         Cart(request).clear()
@@ -975,14 +984,25 @@ def payment_failure_view(request):
             session_key=session_key,
         ).first()
         if ps is not None:
-            if not _user_can_view_payment(request.user, ps.user_id):
-                grant = PaymentResultGrant.resolve(request, session=ps)
-                if grant is not None:
-                    return render(request, 'orders/payment_result_limited.html', {
-                        'limited_result': _limited_session_result(ps),
-                    })
-            elif ps.status == PaymentSession.Status.COMPLETED and ps.order:
-                return redirect('orders:payment_result', order_number=ps.order.order_number)
+            can_view = _user_can_view_payment(request.user, ps.user_id)
+            grant = (
+                None
+                if can_view
+                else PaymentResultGrant.resolve(request, session=ps)
+            )
+            if (
+                ps.status == PaymentSession.Status.COMPLETED
+                and ps.order
+                and (can_view or grant is not None)
+            ):
+                return redirect(
+                    'orders:payment_result',
+                    order_number=ps.order.order_number,
+                )
+            if not can_view and grant is not None:
+                return render(request, 'orders/payment_result_limited.html', {
+                    'limited_result': _limited_session_result(ps),
+                })
 
     return render(request, 'orders/payment_result.html', {
         'order': None,

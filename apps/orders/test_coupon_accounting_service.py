@@ -22,6 +22,7 @@ from apps.orders.coupon_accounting import (
     expire_due_reservations,
     expire_reservation,
     consume_reservation,
+    locked_reservation_queryset,
     release_reservation,
     validate_accounting_admission,
     validate_accounting_invariant,
@@ -36,6 +37,22 @@ from apps.orders.models import (
     PaymentReconciliationCase,
     FinancialEvidence,
 )
+
+
+class LockedReservationQueryTests(TestCase):
+    def test_only_reservation_row_is_locked(self):
+        for include_order in (False, True):
+            with self.subTest(include_order=include_order):
+                queryset = locked_reservation_queryset(include_order=include_order)
+
+                self.assertTrue(queryset.query.select_for_update)
+                self.assertEqual(queryset.query.select_for_update_of, ('self',))
+                self.assertIn('coupon', queryset.query.select_related)
+                self.assertIn('session', queryset.query.select_related)
+                self.assertEqual(
+                    'order' in queryset.query.select_related,
+                    include_order,
+                )
 
 
 class CouponAccountingServiceTestCase(TestCase):

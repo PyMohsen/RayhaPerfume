@@ -247,6 +247,66 @@ class OrderPaymentFlowTests(TestCase):
         mock_create.assert_called_once()
         self.assertIn('coupon_code', self.client.session)
 
+    def test_torobpay_failure_redirect_includes_session_key(self):
+        ps = PaymentSession.objects.create(
+            user=self.user,
+            session_key='RP-FAILPARAM',
+            payment_method=Order.PaymentMethod.TOROBPAY,
+            address_data={'full_name': 'Test User', 'phone_number': '09123456789'},
+            items_data=[],
+            total_price=200000,
+            final_price=200000,
+            torob_payment_token='torob-token-fail',
+            status=PaymentSession.Status.PENDING,
+        )
+
+        response = self.client.get(self.callback_url, {
+            'transactionId': ps.session_key,
+            'state': 'CANCELED',
+            'amount': '2000000',
+        })
+
+        self.assertRedirects(
+            response,
+            f'{self.failure_url}?session={ps.session_key}',
+            fetch_redirect_response=False,
+        )
+        ps.refresh_from_db()
+        self.assertEqual(ps.status, PaymentSession.Status.FAILED)
+
+    def test_failure_page_redirects_to_success_after_background_finalization(self):
+        ps = PaymentSession.objects.create(
+            user=self.user,
+            session_key='RP-LATECOMPLETE',
+            payment_method=Order.PaymentMethod.TOROBPAY,
+            address_data={'full_name': 'Test User', 'phone_number': '09123456789'},
+            items_data=[],
+            total_price=200000,
+            final_price=200000,
+            torob_payment_token='torob-token-complete',
+            status=PaymentSession.Status.COMPLETED,
+        )
+        order = Order.objects.create(
+            user=self.user,
+            order_number=ps.session_key,
+            full_name='Test User',
+            phone_number='09123456789',
+            total_price=200000,
+            final_price=200000,
+            status=Order.Status.PROCESSING,
+            payment_method=Order.PaymentMethod.TOROBPAY,
+        )
+        ps.order = order
+        ps.save(update_fields=['order', 'updated_at'])
+
+        response = self.client.get(self.failure_url, {'session': ps.session_key})
+
+        self.assertRedirects(
+            response,
+            reverse('orders:payment_result', kwargs={'order_number': order.order_number}),
+            fetch_redirect_response=False,
+        )
+
     def test_callback_cancelled_by_user_registers_NO_order(self):
         """If user cancels on IPG or payment fails, NO order is created."""
         ps = PaymentSession.objects.create(
@@ -272,7 +332,11 @@ class OrderPaymentFlowTests(TestCase):
             'State': 'CanceledByUser',
             'RefNum': '',
         })
-        self.assertRedirects(response, self.failure_url)
+        self.assertRedirects(
+            response,
+            f'{self.failure_url}?session={ps.session_key}',
+            fetch_redirect_response=False,
+        )
 
         # Confirm NO Order created
         self.assertEqual(Order.objects.count(), 0)
@@ -1818,7 +1882,10 @@ class SnappPayOrderAndAdminTests(TestCase):
             'state': 'OK',
             'amount': '100',
         })
-        self.assertRedirects(bad_res, reverse('orders:payment_failure'))
+        self.assertRedirects(
+            bad_res,
+            f"{reverse('orders:payment_failure')}?session={ps.session_key}",
+        )
         ps.refresh_from_db()
         self.assertEqual(ps.status, PaymentSession.Status.FAILED)
 
@@ -1834,7 +1901,10 @@ class SnappPayOrderAndAdminTests(TestCase):
                 'state': 'OK',
                 'amount': '1000000',
             })
-        self.assertRedirects(t_res, reverse('orders:payment_failure'))
+        self.assertRedirects(
+            t_res,
+            f"{reverse('orders:payment_failure')}?session={ps.session_key}",
+        )
         ps.refresh_from_db()
         self.assertEqual(ps.status, PaymentSession.Status.PENDING)
 

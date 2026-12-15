@@ -63,7 +63,10 @@ class PaymentCallbackNoAutoLoginTests(TestCase):
             {'ResNum': payment_session.session_key, 'State': 'CANCELED'},
         )
 
-        self.assertRedirects(response, reverse('orders:payment_failure'))
+        self.assertRedirects(
+            response,
+            f"{reverse('orders:payment_failure')}?session={payment_session.session_key}",
+        )
         self.assertIsNone(self.client.session.get('_auth_user_id'))
 
     def test_replayed_completed_callback_does_not_authenticate(self):
