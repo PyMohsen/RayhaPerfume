@@ -281,6 +281,38 @@ def reconcile_pending_payment_session(
     return 'pending', None, result.message or '?????? ?? ?????? ????? ????? ?? ??? ????? ???.'
 
 
+def _resolve_checkout_coupon(request, subtotal):
+    """Return (coupon, discount, removed_invalid_coupon) for the session coupon."""
+    coupon_code = request.session.get('coupon_code')
+    if not coupon_code:
+        return None, 0, False
+
+    try:
+        coupon = CouponCode.objects.get(code__iexact=coupon_code)
+    except CouponCode.DoesNotExist:
+        request.session.pop('coupon_code', None)
+        messages.warning(
+            request,
+            f'کد تخفیف {coupon_code} نامعتبر است و حذف شد. مبلغ بدون تخفیف محاسبه شد.',
+        )
+        return None, 0, True
+
+    if (
+        not coupon.is_valid
+        or coupon.is_accounting_frozen
+        or coupon.used_count + coupon.reserved_count >= coupon.usage_limit
+    ):
+        request.session.pop('coupon_code', None)
+        messages.warning(
+            request,
+            f'کد تخفیف {coupon_code} به سقف استفاده رسیده، منقضی یا مسدود است و حذف شد. '
+            'مبلغ بدون تخفیف محاسبه شد.',
+        )
+        return None, 0, True
+
+    return coupon, coupon.calculate_discount(subtotal), False
+
+
 @login_required
 def checkout_view(request):
     """صفحه تکمیل سفارش"""
@@ -299,16 +331,7 @@ def _checkout_context(request, address_form=None):
     addresses = list(request.user.addresses.all())
     selected_address = addresses[0] if len(addresses) == 1 else None
 
-    coupon_discount = 0
-    coupon = None
-    coupon_code = request.session.get('coupon_code')
-    if coupon_code:
-        try:
-            coupon = CouponCode.objects.get(code__iexact=coupon_code)
-            if coupon.is_valid:
-                coupon_discount = coupon.calculate_discount(cart.get_total_price())
-        except CouponCode.DoesNotExist:
-            pass
+    coupon, coupon_discount, _ = _resolve_checkout_coupon(request, cart.get_total_price())
 
     shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
     total = cart.get_total_price()
@@ -467,16 +490,9 @@ def create_order_view(request):
     subtotal = cart.get_total_price()
 
     # کد تخفیف
-    coupon = None
-    coupon_discount = 0
-    coupon_code = request.session.get('coupon_code')
-    if coupon_code:
-        try:
-            coupon = CouponCode.objects.get(code__iexact=coupon_code)
-            if coupon.is_valid:
-                coupon_discount = coupon.calculate_discount(subtotal)
-        except CouponCode.DoesNotExist:
-            pass
+    coupon, coupon_discount, coupon_removed = _resolve_checkout_coupon(request, subtotal)
+    if coupon_removed:
+        return redirect('orders:checkout')
 
     shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
     final_price = subtotal - coupon_discount + shipping_cost

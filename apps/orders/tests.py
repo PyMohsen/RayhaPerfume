@@ -10,7 +10,14 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.accounts.models import CustomUser, UserAddress
-from apps.orders.models import Order, OrderItem, PaymentSession, DirectPayment, PaymentResultGrant
+from apps.orders.models import (
+    Order,
+    OrderItem,
+    PaymentSession,
+    DirectPayment,
+    PaymentResultGrant,
+    CouponCode,
+)
 from apps.products.models import Perfume, PerfumeVariant
 
 
@@ -134,6 +141,111 @@ class OrderPaymentFlowTests(TestCase):
 
         ps = PaymentSession.objects.first()
         self.assertEqual(ps.status, PaymentSession.Status.FAILED)
+
+    def _make_coupon(self, code, *, usage_limit, used_count):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        now = timezone.now()
+        return CouponCode.objects.create(
+            code=code,
+            discount_percent=20,
+            usage_limit=usage_limit,
+            used_count=used_count,
+            is_active=True,
+            valid_from=now - timedelta(days=1),
+            valid_to=now + timedelta(days=1),
+        )
+
+    def test_exhausted_coupon_is_removed_before_checkout_submission(self):
+        coupon = self._make_coupon('FULL1', usage_limit=1, used_count=1)
+        session = self.client.session
+        session['coupon_code'] = coupon.code
+        session.save()
+
+        with patch('apps.orders.coupon_accounting.create_checkout_reservation') as mock_reserve:
+            with patch('apps.orders.views.TorobPayService.create_payment') as mock_create:
+                response = self.client.post(self.create_url, {
+                    'address_id': self.address.id,
+                    'payment_method': Order.PaymentMethod.TOROBPAY,
+                })
+
+        self.assertRedirects(response, self.checkout_url, fetch_redirect_response=False)
+        mock_reserve.assert_not_called()
+        mock_create.assert_not_called()
+        self.assertEqual(PaymentSession.objects.count(), 0)
+        self.assertNotIn('coupon_code', self.client.session)
+
+        snapp_result = {'eligible': False, 'title_message': '', 'description': ''}
+        with patch('apps.orders.views.SnappPayService.check_eligibility', return_value=snapp_result):
+            with patch('apps.orders.views.TorobPayService.is_eligible', return_value=False):
+                page = self.client.get(self.checkout_url)
+        self.assertContains(page, 'کد تخفیف FULL1 به سقف استفاده رسیده')
+
+    def test_fully_reserved_coupon_is_removed_before_reservation(self):
+        coupon = self._make_coupon('RESERVED', usage_limit=1, used_count=0)
+        CouponCode.objects.filter(pk=coupon.pk).update(reserved_count=1)
+        session = self.client.session
+        session['coupon_code'] = coupon.code
+        session.save()
+
+        with patch('apps.orders.coupon_accounting.create_checkout_reservation') as mock_reserve:
+            with patch('apps.orders.views.TorobPayService.create_payment') as mock_create:
+                response = self.client.post(self.create_url, {
+                    'address_id': self.address.id,
+                    'payment_method': Order.PaymentMethod.TOROBPAY,
+                })
+
+        self.assertRedirects(response, self.checkout_url, fetch_redirect_response=False)
+        mock_reserve.assert_not_called()
+        mock_create.assert_not_called()
+        self.assertEqual(PaymentSession.objects.count(), 0)
+        self.assertNotIn('coupon_code', self.client.session)
+
+    def test_checkout_page_removes_exhausted_coupon_and_shows_full_amount(self):
+        coupon = self._make_coupon('FULLPAGE', usage_limit=1, used_count=1)
+        session = self.client.session
+        session['coupon_code'] = coupon.code
+        session.save()
+
+        snapp_result = {'eligible': False, 'title_message': '', 'description': ''}
+        with patch('apps.orders.views.SnappPayService.check_eligibility', return_value=snapp_result):
+            with patch('apps.orders.views.TorobPayService.is_eligible', return_value=False):
+                response = self.client.get(self.checkout_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context['coupon'])
+        self.assertEqual(response.context['coupon_discount'], 0)
+        self.assertNotIn('coupon_code', self.client.session)
+        self.assertContains(response, 'کد تخفیف FULLPAGE به سقف استفاده رسیده')
+
+    def test_valid_coupon_is_kept_and_reservation_created(self):
+        coupon = self._make_coupon('OPEN10', usage_limit=5, used_count=0)
+        session = self.client.session
+        session['coupon_code'] = coupon.code
+        session.save()
+
+        create_result = {
+            'payment_token': 'torob-token',
+            'payment_page_url': 'https://torob.example/pay',
+        }
+        with patch('apps.orders.views.TorobPayService.is_eligible', return_value=True):
+            with patch('apps.orders.views.TorobPayService.create_payment', return_value=create_result) as mock_create:
+                with patch('apps.orders.coupon_accounting.create_checkout_reservation') as mock_reserve:
+                    mock_reserve.return_value.action = 'reservation_created'
+                    response = self.client.post(self.create_url, {
+                        'address_id': self.address.id,
+                        'payment_method': Order.PaymentMethod.TOROBPAY,
+                    })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'orders/redirect_to_gateway.html')
+        ps = PaymentSession.objects.get()
+        self.assertEqual(ps.coupon_id, coupon.pk)
+        self.assertEqual(ps.coupon_discount, 40000)
+        mock_reserve.assert_called_once_with(ps.pk, coupon.pk)
+        mock_create.assert_called_once()
+        self.assertIn('coupon_code', self.client.session)
 
     def test_callback_cancelled_by_user_registers_NO_order(self):
         """If user cancels on IPG or payment fails, NO order is created."""
