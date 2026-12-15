@@ -98,11 +98,9 @@ def _limited_order_result(order):
 
 
 def _limited_session_result(payment_session):
-    """Only the fields an anonymous grant may reveal about a pending session."""
-    if payment_session.status == PaymentSession.Status.COMPLETED:
+    """Only the fields an anonymous grant may reveal about a payment session."""
+    if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
         status = 'success'
-    elif payment_session.status == PaymentSession.Status.PENDING:
-        status = 'pending'
     else:
         status = 'failed'
     payment_order = payment_session.order
@@ -119,8 +117,6 @@ def _limited_direct_payment_result(payment):
     """Only the fields an anonymous grant may reveal about a direct payment."""
     if payment.status == DirectPayment.Status.COMPLETED:
         status = 'success'
-    elif payment.status == DirectPayment.Status.PENDING:
-        status = 'pending'
     else:
         status = 'failed'
     return {
@@ -141,6 +137,63 @@ def _user_can_view_payment(user, owner_id):
 
 
 GATEWAY_TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
+
+
+def _callback_retry_delays():
+    """Short backoff used only for transient provider failures during callbacks."""
+    configured = getattr(settings, 'PAYMENT_CALLBACK_RETRY_DELAYS', (0.5, 1.0, 2.0))
+    return tuple(float(delay) for delay in (configured or ()) if delay > 0)
+
+
+def _is_retryable_provider_error(exc):
+    """Only transient gateway errors are retried; terminal answers stay terminal."""
+    if isinstance(exc, (TorobPayTerminalError, SnappPayTerminalError)):
+        return False
+    if isinstance(exc, (TorobPayTimeoutError, SnappPayTimeoutError)):
+        return True
+    if isinstance(exc, TorobPayError):
+        return True
+    if isinstance(exc, SnappPayError):
+        return exc.status_code == 429 or exc.error_code == 1053
+    return False
+
+
+def _verify_with_callback_retries(operation):
+    """Retry verified-payment finalization when the provider is temporarily unreachable."""
+    delays = _callback_retry_delays()
+    for attempt in range(len(delays) + 1):
+        try:
+            return operation()
+        except Exception as exc:
+            if attempt >= len(delays) or not _is_retryable_provider_error(exc):
+                raise
+            logger.warning(
+                'Transient gateway error during callback (attempt %s/%s): %s',
+                attempt + 1,
+                len(delays) + 1,
+                exc,
+            )
+            time.sleep(delays[attempt])
+    raise RuntimeError('Unreachable callback retry state.')
+
+
+def _verify_direct_payment_with_callback_retries(operation):
+    """Retry a (outcome, message) direct-payment verifier on transient outcomes."""
+    delays = _callback_retry_delays()
+    result = None
+    for attempt in range(len(delays) + 1):
+        result = operation()
+        outcome = result[0]
+        if outcome in ('completed', 'terminal') or attempt >= len(delays):
+            return result
+        logger.warning(
+            'Transient direct-payment verification outcome (attempt %s/%s): %s',
+            attempt + 1,
+            len(delays) + 1,
+            result[1],
+        )
+        time.sleep(delays[attempt])
+    return result
 
 
 def restore_order_inventory_and_coupon(locked_order):
@@ -519,7 +572,6 @@ def create_order_view(request):
         messages.error(request, str(exc) if str(exc) else 'خطا در ثبت سفارش. لطفاً دوباره تلاش کنید.')
         return redirect('orders:checkout')
     _remember_result_grant(request, PaymentResultGrant.issue_for_session(payment_session))
-    request.session.pop('pending_payment_session', None)
 
     callback_url = request.build_absolute_uri(
         reverse('orders:payment_callback')
@@ -713,48 +765,46 @@ def payment_callback_view(request):
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
 
+        def _complete_snapppay():
+            return _verify_with_callback_retries(
+                lambda: _verify_and_create_snapppay_order(payment_session)
+            )
+
         try:
-            order = _verify_and_create_snapppay_order(payment_session)
+            order = _complete_snapppay()
         except LateCouponReservationPayment as exc:
             logger.warning('Late coupon reservation payment: %s', exc)
-            request.session['pending_payment_session'] = payment_session.session_key
             return redirect('orders:payment_failure')
         except (FinalizationConflict, FinalizationEvidenceError) as exc:
             logger.warning('SnappPay finalization blocked for session %s: %s', payment_session.session_key, exc)
-            request.session['pending_payment_session'] = payment_session.session_key
             return redirect('orders:payment_failure')
         except SnappPayTimeoutError as exc:
-            logger.warning('SnappPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
-            request.session['pending_payment_session'] = payment_session.session_key
-            request.session['skip_auto_reconcile_once'] = True
+            logger.warning('SnappPay verification/settlement still unavailable for session %s: %s', payment_session.session_key, exc)
+            _restore_snapppay_cart(request, payment_session)
+            return redirect('orders:payment_failure')
+        except SnappPayTerminalError as exc:
+            logger.error('SnappPay terminal failure for session %s: %s', payment_session.session_key, exc)
+            payment_session.status = PaymentSession.Status.FAILED
+            payment_session.save(update_fields=['status', 'updated_at'])
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except SnappPayError as exc:
-            if exc.status_code == 429 or exc.error_code == 1053:
-                logger.warning('SnappPay verification/settlement rate-limited or ongoing for session %s: %s', payment_session.session_key, exc)
-                request.session['pending_payment_session'] = payment_session.session_key
-                request.session['skip_auto_reconcile_once'] = True
-                _restore_snapppay_cart(request, payment_session)
-                return redirect('orders:payment_failure')
-            logger.error('SnappPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
-            payment_session.status = PaymentSession.Status.FAILED
-            payment_session.save(update_fields=['status', 'updated_at'])
-            request.session.pop('pending_payment_session', None)
-            request.session.pop('skip_auto_reconcile_once', None)
+            if _is_retryable_provider_error(exc):
+                logger.warning('SnappPay verification/settlement still unavailable for session %s: %s', payment_session.session_key, exc)
+            else:
+                logger.error('SnappPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
+                payment_session.status = PaymentSession.Status.FAILED
+                payment_session.save(update_fields=['status', 'updated_at'])
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
         except (DatabaseError, ValueError) as exc:
             logger.exception('SnappPay order creation failed for session %s: %s', payment_session.session_key, exc)
-            request.session['pending_payment_session'] = payment_session.session_key
-            request.session['skip_auto_reconcile_once'] = True
             _restore_snapppay_cart(request, payment_session)
             return redirect('orders:payment_failure')
 
         try:
             Cart(request).clear()
             request.session.pop('coupon_code', None)
-            request.session.pop('pending_payment_session', None)
-            request.session.pop('skip_auto_reconcile_once', None)
         except Exception:
             pass
 
@@ -778,44 +828,41 @@ def payment_callback_view(request):
         ):
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
-            request.session.pop('pending_payment_session', None)
-            request.session.pop('skip_auto_reconcile_once', None)
             return redirect('orders:payment_failure')
 
+        def _complete_torobpay():
+            return _verify_with_callback_retries(
+                lambda: _verify_and_create_torobpay_order(payment_session)
+            )
+
         try:
-            order = _verify_and_create_torobpay_order(payment_session)
+            order = _complete_torobpay()
         except LateCouponReservationPayment as exc:
             logger.warning('Late coupon reservation payment: %s', exc)
-            request.session['pending_payment_session'] = payment_session.session_key
             return redirect('orders:payment_failure')
         except (FinalizationConflict, FinalizationEvidenceError) as exc:
             logger.warning('TorobPay finalization blocked for session %s: %s', payment_session.session_key, exc)
-            request.session['pending_payment_session'] = payment_session.session_key
-            request.session['skip_auto_reconcile_once'] = True
             return redirect('orders:payment_failure')
-        except TorobPayTimeoutError as exc:
-            logger.warning('TorobPay verification/settlement timed out for session %s: %s', payment_session.session_key, exc)
-            request.session['pending_payment_session'] = payment_session.session_key
-            request.session['skip_auto_reconcile_once'] = True
-            return redirect('orders:payment_failure')
-        except TorobPayError as exc:
-            logger.error('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
+        except TorobPayTerminalError as exc:
+            logger.error('TorobPay terminal failure for session %s: %s', payment_session.session_key, exc)
             payment_session.status = PaymentSession.Status.FAILED
             payment_session.save(update_fields=['status', 'updated_at'])
-            request.session.pop('pending_payment_session', None)
-            request.session.pop('skip_auto_reconcile_once', None)
+            return redirect('orders:payment_failure')
+        except TorobPayError as exc:
+            if _is_retryable_provider_error(exc):
+                logger.warning('TorobPay verification/settlement still unavailable for session %s: %s', payment_session.session_key, exc)
+            else:
+                logger.error('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
+                payment_session.status = PaymentSession.Status.FAILED
+                payment_session.save(update_fields=['status', 'updated_at'])
             return redirect('orders:payment_failure')
         except (DatabaseError, ValueError) as exc:
             logger.exception('TorobPay verification/settlement failed for session %s: %s', payment_session.session_key, exc)
-            request.session['pending_payment_session'] = payment_session.session_key
-            request.session['skip_auto_reconcile_once'] = True
             return redirect('orders:payment_failure')
 
         try:
             Cart(request).clear()
             request.session.pop('coupon_code', None)
-            request.session.pop('pending_payment_session', None)
-            request.session.pop('skip_auto_reconcile_once', None)
         except Exception:
             pass
 
@@ -861,11 +908,9 @@ def payment_callback_view(request):
         )
     except LateCouponReservationPayment as exc:
         logger.warning('Late coupon reservation payment: %s', exc)
-        request.session['pending_payment_session'] = payment_session.session_key
         return redirect('orders:payment_failure')
     except (FinalizationConflict, FinalizationEvidenceError) as exc:
         logger.warning('SEP finalization blocked for session %s: %s', payment_session.session_key, exc)
-        request.session['pending_payment_session'] = payment_session.session_key
         return redirect('orders:payment_failure')
     except IntegrityError:
         return redirect('orders:payment_failure')
@@ -907,72 +952,25 @@ def _restore_snapppay_cart(request, payment_session):
 
 
 def payment_failure_view(request):
-    """صفحه نتیجه پرداخت ناموفق یا در حال بررسی برای تراکنش‌های معلق درگاه"""
-    pending_session = None
-    is_pending = False
-    error_message = 'متأسفانه پرداخت انجام نشد یا توسط کاربر لغو گردید. هیچ سفارشی ثبت نشد.'
-
-    skip_auto_reconcile = bool(request.session.pop('skip_auto_reconcile_once', False))
-    session_key = (
-        request.GET.get('session')
-        or request.session.get('pending_payment_session')
-        or ''
-    ).strip()
-
+    """Terminal failure page. Users never see a pending/recheck state here."""
+    session_key = (request.GET.get('session') or '').strip()
     if session_key:
         ps = PaymentSession.objects.select_related('order').filter(
             session_key=session_key,
         ).first()
-        if ps is not None and not _user_can_view_payment(request.user, ps.user_id):
-            grant = PaymentResultGrant.resolve(request, session=ps)
-            if grant is not None:
-                return render(request, 'orders/payment_result_limited.html', {
-                    'limited_result': _limited_session_result(ps),
-                })
-        elif ps is not None:
-            if ps.status == PaymentSession.Status.COMPLETED and ps.order:
-                request.session.pop('pending_payment_session', None)
+        if ps is not None:
+            if not _user_can_view_payment(request.user, ps.user_id):
+                grant = PaymentResultGrant.resolve(request, session=ps)
+                if grant is not None:
+                    return render(request, 'orders/payment_result_limited.html', {
+                        'limited_result': _limited_session_result(ps),
+                    })
+            elif ps.status == PaymentSession.Status.COMPLETED and ps.order:
                 return redirect('orders:payment_result', order_number=ps.order.order_number)
-            if (
-                ps.status == PaymentSession.Status.PENDING
-                and ps.payment_method in (Order.PaymentMethod.SNAPPPAY, Order.PaymentMethod.TOROBPAY)
-                and (ps.snapppay_payment_token or ps.torob_payment_token)
-            ):
-                if skip_auto_reconcile:
-                    pending_session = ps
-                    is_pending = True
-                    error_message = 'پاسخ نهایی درگاه هنوز دریافت نشده است. لطفاً وضعیت پرداخت را مجدداً بررسی کنید.'
-                else:
-                    outcome, order, msg = reconcile_pending_payment_session(
-                        ps,
-                        allow_pending_verify=True,
-                        expire_after_minutes=None,
-                    )
-                    if outcome == 'completed' and order:
-                        try:
-                            Cart(request).clear()
-                            request.session.pop('coupon_code', None)
-                            request.session.pop('pending_payment_session', None)
-                        except Exception:
-                            pass
-                        return redirect('orders:payment_result', order_number=order.order_number)
-                    if outcome == 'pending':
-                        pending_session = ps
-                        is_pending = True
-                        error_message = msg or 'پرداخت شما در انتظار تأیید نهایی از سوی درگاه است.'
-                    else:
-                        request.session.pop('pending_payment_session', None)
-                        if msg:
-                            error_message = msg
-            elif ps.status == PaymentSession.Status.FAILED:
-                request.session.pop('pending_payment_session', None)
 
     return render(request, 'orders/payment_result.html', {
         'order': None,
         'success': False,
-        'is_pending': is_pending,
-        'pending_session': pending_session,
-        'error_message': error_message,
     })
 
 
@@ -1028,80 +1026,6 @@ def order_detail_view(request, order_number):
         'tracking': tracking,
     }
     return render(request, 'orders/order_detail.html', context)
-
-
-def _retry_gateway_verification(request, order_number, *, payment_method, provider_label):
-    """Shared handler for retrying pending SnappPay/TorobPay checkout sessions."""
-    order = Order.objects.filter(order_number=order_number, user=request.user).first()
-    if order:
-        return redirect('orders:detail', order_number=order.order_number)
-
-    payment_session = PaymentSession.objects.filter(
-        session_key=order_number,
-        user=request.user,
-        payment_method=payment_method,
-        status=PaymentSession.Status.PENDING,
-    ).first()
-
-    has_token = bool(
-        payment_session
-        and (
-            payment_session.snapppay_payment_token
-            if payment_method == Order.PaymentMethod.SNAPPPAY
-            else payment_session.torob_payment_token
-        )
-    )
-    if not payment_session or not has_token:
-        messages.error(request, f'این پرداخت برای بررسی مجدد {provider_label} قابل استفاده نیست.')
-        return redirect('cart:detail')
-
-    outcome, order, msg = reconcile_pending_payment_session(
-        payment_session,
-        allow_pending_verify=True,
-        expire_after_minutes=None,
-    )
-    if outcome == 'completed' and order:
-        try:
-            Cart(request).clear()
-            request.session.pop('coupon_code', None)
-            request.session.pop('pending_payment_session', None)
-        except Exception:
-            pass
-        messages.success(request, f'پرداخت {provider_label} تأیید شد و سفارش شما با موفقیت ثبت شد.')
-        return redirect('orders:detail', order_number=order.order_number)
-
-    if outcome == 'pending':
-        request.session['pending_payment_session'] = payment_session.session_key
-        messages.warning(request, f'{provider_label} هنوز پرداخت را تأیید نکرده است. کمی بعد دوباره تلاش کنید.')
-        return redirect('orders:payment_failure')
-
-    request.session.pop('pending_payment_session', None)
-    messages.error(request, msg or f'پرداخت در {provider_label} ناموفق یا لغو شده است.')
-    return redirect('orders:payment_failure')
-
-
-@login_required
-@require_POST
-def retry_torobpay_verification_view(request, order_number):
-    """بررسی مجدد پرداخت ترب‌پی در صورت قطعی اتصال کاربر پس از پرداخت"""
-    return _retry_gateway_verification(
-        request,
-        order_number,
-        payment_method=Order.PaymentMethod.TOROBPAY,
-        provider_label='ترب‌پی',
-    )
-
-
-@login_required
-@require_POST
-def retry_snapppay_verification_view(request, order_number):
-    """بررسی مجدد پرداخت اسنپ‌پی در صورت قطعی اتصال کاربر پس از پرداخت"""
-    return _retry_gateway_verification(
-        request,
-        order_number,
-        payment_method=Order.PaymentMethod.SNAPPPAY,
-        provider_label='اسنپ‌پی',
-    )
 
 
 @login_required
@@ -1507,15 +1431,19 @@ def _handle_snapppay_direct_pay_callback(request, payment, callback_data):
         payment.save(update_fields=['status', 'updated_at'])
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
-    success, message = verify_and_settle_snapppay_direct_payment(payment)
-    if not success:
+    outcome, message, _ = _verify_direct_payment_with_callback_retries(
+        lambda: _verify_and_settle_snapppay_direct_payment_detailed(payment)
+    )
+    if outcome != 'completed':
         logger.error(
-            'SnappPay direct payment verification failed for %s: %s',
+            'SnappPay direct payment not completed for %s (%s): %s',
             payment.tracking_number,
+            outcome,
             message,
         )
-        payment.status = DirectPayment.Status.PENDING
-        payment.save(update_fields=['status', 'updated_at'])
+        if outcome == 'terminal':
+            payment.status = DirectPayment.Status.FAILED
+            payment.save(update_fields=['status', 'updated_at'])
 
     return redirect('pay_result', tracking_number=payment.tracking_number)
 
@@ -1550,7 +1478,11 @@ def direct_pay_callback_view(request):
     # The read-only result page relies on a scoped, expiring PaymentResultGrant.
 
     # اگر قبلاً تکمیل شده باشد
-    if payment.status == DirectPayment.Status.COMPLETED:
+    if payment.status in (
+        DirectPayment.Status.COMPLETED,
+        DirectPayment.Status.FAILED,
+        DirectPayment.Status.CANCELLED,
+    ):
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
     # بازگشت از درگاه ترب‌پی
@@ -1567,13 +1499,20 @@ def direct_pay_callback_view(request):
             payment.save(update_fields=['status', 'updated_at'])
             return redirect('pay_result', tracking_number=payment.tracking_number)
 
-        success, message = verify_and_settle_direct_payment(payment)
-        if not success:
-            logger.error('TorobPay direct payment verification failed for %s: %s', payment.tracking_number, message)
-            # اگر پرداخت در ترب‌پی موفق بوده (state=OK) ولی به دلیل کندی شبکه استعلام انجام نشد،
-            # وضعیت در انتظار (PENDING) می‌ماند تا امکان استعلام مجدد وجود داشته باشد
-            payment.status = DirectPayment.Status.PENDING
-            payment.save(update_fields=['status', 'updated_at'])
+        outcome, message = _verify_direct_payment_with_callback_retries(
+            lambda: _verify_and_settle_torobpay_direct_payment_detailed(payment)
+        )
+        if outcome != 'completed':
+            logger.error(
+                'TorobPay direct payment not completed for %s (%s): %s',
+                payment.tracking_number,
+                outcome,
+                message,
+            )
+            if outcome == 'terminal':
+                payment.status = DirectPayment.Status.FAILED
+                payment.save(update_fields=['status', 'updated_at'])
+
 
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
@@ -1646,96 +1585,7 @@ def direct_pay_result_view(request, tracking_number):
             'limited_result': _limited_direct_payment_result(payment),
         })
 
-    # اگر پرداخت ترب‌پی هنوز تکمیل نشده است، یک بار به صورت خودکار استعلام می‌گیریم
-    if (
-        payment.payment_method == Order.PaymentMethod.TOROBPAY
-        and payment.status != DirectPayment.Status.COMPLETED
-        and payment.torob_payment_token
-    ):
-        if payment.status == DirectPayment.Status.PENDING:
-            reconcile_pending_direct_payment(
-                payment,
-                allow_pending_verify=True,
-                expire_after_minutes=None,
-            )
-            payment.refresh_from_db()
-        else:
-            success, _ = verify_and_settle_direct_payment(payment)
-            if success:
-                payment.refresh_from_db()
-
-    # اگر پرداخت اسنپ‌پی در وضعیت در انتظار است، یک بار به صورت خودکار استعلام می‌گیریم
-    if (
-        payment.payment_method == Order.PaymentMethod.SNAPPPAY
-        and payment.status == DirectPayment.Status.PENDING
-        and payment.snapppay_payment_token
-    ):
-        reconcile_pending_direct_payment(
-            payment,
-            allow_pending_verify=True,
-            expire_after_minutes=None,
-        )
-        payment.refresh_from_db()
-
     return render(request, 'orders/pay_result.html', {
         'payment': payment,
         'success': payment.status == DirectPayment.Status.COMPLETED,
-        'is_pending': payment.status == DirectPayment.Status.PENDING,
     })
-
-
-@login_required
-@require_POST
-def retry_direct_pay_torobpay_view(request, tracking_number):
-    """استعلام و بررسی مجدد پرداخت ترب‌پی در صورت بروز خطای تایم‌اوت یا کندی شبکه"""
-    payment = get_object_or_404(DirectPayment, tracking_number=tracking_number)
-    if not _user_can_view_payment(request.user, payment.user_id):
-        return redirect('core:home')
-    if payment.payment_method != Order.PaymentMethod.TOROBPAY or not payment.torob_payment_token:
-        messages.error(request, 'این پرداخت مربوط به درگاه ترب‌پی نیست.')
-        return redirect('pay_result', tracking_number=payment.tracking_number)
-
-    if payment.status == DirectPayment.Status.COMPLETED:
-        messages.info(request, 'این پرداخت قبلاً با موفقیت تأیید شده است.')
-        return redirect('pay_result', tracking_number=payment.tracking_number)
-
-    success, message = verify_and_settle_direct_payment(payment)
-    if success:
-        messages.success(request, 'پرداخت شما در ترب‌پی با موفقیت استعلام و تأیید شد.')
-    else:
-        messages.warning(request, f'استعلام پرداخت ترب‌پی با خطا مواجه شد: {message}')
-
-    return redirect('pay_result', tracking_number=payment.tracking_number)
-
-
-@login_required
-@require_POST
-def retry_direct_pay_snapppay_view(request, tracking_number):
-    """استعلام و بررسی مجدد پرداخت اسنپ‌پی در صورت بروز خطای تایم‌اوت یا کندی شبکه"""
-    payment = get_object_or_404(DirectPayment, tracking_number=tracking_number)
-    if not _user_can_view_payment(request.user, payment.user_id):
-        return redirect('core:home')
-
-    if payment.payment_method != Order.PaymentMethod.SNAPPPAY or not payment.snapppay_payment_token:
-        messages.error(request, 'این پرداخت مربوط به درگاه اسنپ‌پی نیست.')
-        return redirect('pay_result', tracking_number=payment.tracking_number)
-
-    if payment.status == DirectPayment.Status.COMPLETED:
-        messages.info(request, 'این پرداخت قبلاً با موفقیت تأیید شده است.')
-        return redirect('pay_result', tracking_number=payment.tracking_number)
-
-    if payment.status != DirectPayment.Status.PENDING:
-        messages.error(request, 'این تراکنش ناموفق یا لغو شده است و امکان استعلام مجدد برای آن وجود ندارد.')
-        return redirect('pay_result', tracking_number=payment.tracking_number)
-
-    outcome, _, message = reconcile_pending_direct_payment(
-        payment,
-        allow_pending_verify=True,
-        expire_after_minutes=None,
-    )
-    if outcome == 'completed':
-        messages.success(request, 'پرداخت شما در اسنپ‌پی با موفقیت استعلام و تأیید شد.')
-    else:
-        messages.warning(request, f'استعلام پرداخت اسنپ‌پی با خطا مواجه شد: {message}')
-
-    return redirect('pay_result', tracking_number=payment.tracking_number)

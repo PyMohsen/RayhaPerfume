@@ -3,13 +3,10 @@
 {% block title %}نتیجه پرداخت{% endblock %}
 {% block content %}
 <div class="container">
-    <div class="payment-result {% if limited_result.status == 'success' %}success{% elif limited_result.status == 'pending' %}pending{% else %}failed{% endif %}">
+    <div class="payment-result {% if limited_result.status == 'success' %}success{% else %}failed{% endif %}">
         {% if limited_result.status == 'success' %}
         <h1>پرداخت موفق</h1>
         <p class="result-message">پرداخت شما با موفقیت ثبت شد.</p>
-        {% elif limited_result.status == 'pending' %}
-        <h1>در حال بررسی وضعیت پرداخت</h1>
-        <p class="result-message">پاسخ نهایی درگاه هنوز دریافت نشده است.</p>
         {% else %}
         <h1>پرداخت ناموفق</h1>
         <p class="result-message">پرداخت انجام نشد یا توسط کاربر لغو گردید.</p>

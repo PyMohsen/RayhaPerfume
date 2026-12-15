@@ -1,15 +1,14 @@
 {% extends 'base.html' %}
 {% load product_tags %}
+
 {% block title %}نتیجه پرداخت آنلاین{% endblock %}
+
 {% block content %}
 <div class="container" style="max-width: 600px; margin: 3rem auto; padding: 0 1rem;">
-    <div class="payment-result {% if limited_result.status == 'success' %}success{% elif limited_result.status == 'pending' %}pending{% else %}failed{% endif %}" style="background: #ffffff; border-radius: 16px; padding: 2.5rem 2rem; box-shadow: 0 10px 30px rgba(0,0,0,0.06); text-align: center; border: 1px solid rgba(0,0,0,0.05);">
+    <div class="payment-result {% if limited_result.status == 'success' %}success{% else %}failed{% endif %}" style="background: #ffffff; border-radius: 16px; padding: 2.5rem 2rem; box-shadow: 0 10px 30px rgba(0,0,0,0.06); text-align: center; border: 1px solid rgba(0,0,0,0.05);">
         {% if limited_result.status == 'success' %}
         <h1 style="font-size: 1.5rem; color: #065f46; margin-bottom: 0.5rem; font-weight: 700;">پرداخت با موفقیت انجام شد</h1>
         <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">تراکنش شما با موفقیت ثبت و تأیید گردید.</p>
-        {% elif limited_result.status == 'pending' %}
-        <h1 style="font-size: 1.5rem; color: #b45309; margin-bottom: 0.5rem; font-weight: 700;">در حال بررسی وضعیت پرداخت</h1>
-        <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">پاسخ نهایی درگاه هنوز دریافت نشده است.</p>
         {% else %}
         <h1 style="font-size: 1.5rem; color: #991b1b; margin-bottom: 0.5rem; font-weight: 700;">پرداخت ناموفق</h1>
         <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">تراکنش انجام نشد یا از سوی کاربر/بانک لغو گردید.</p>

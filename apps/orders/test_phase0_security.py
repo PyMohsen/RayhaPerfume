@@ -369,13 +369,11 @@ class DirectPaymentGrantTests(TestCase):
         )
         self.assertIsNone(self.client.session.get('_auth_user_id'))
 
-    def test_retry_endpoints_require_authenticated_owner_or_staff(self):
-        self.client.force_login(self.other)
-        response = self.client.post(
+    def test_retry_endpoints_are_removed(self):
+        from django.urls import NoReverseMatch
+
+        with self.assertRaises(NoReverseMatch):
             reverse('pay_retry_torobpay', kwargs={'tracking_number': self.payment.tracking_number})
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.url, '/')
 
     def test_grant_does_not_authenticate(self):
         grant = PaymentResultGrant.issue_for_direct_payment(self.payment)
