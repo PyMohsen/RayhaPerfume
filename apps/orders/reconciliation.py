@@ -468,7 +468,7 @@ def verify_and_create_torobpay_order(payment_session, *, service_cls=None):
             transaction_id = str(status.get('transactionId') or '')
             state = str(status.get('status') or '').upper()
             if (
-                state != 'SETTLE'
+                state not in ('SETTLE', 'SETTLED')
                 or amount_rial != expected_amount_rial
                 or not transaction_id
             ):
@@ -477,44 +477,53 @@ def verify_and_create_torobpay_order(payment_session, *, service_cls=None):
                 )
             return transaction_id, amount_rial
 
+        def _is_settled_state(value):
+            return str(value or '').upper() in ('SETTLE', 'SETTLED', 'SUCCESS', 'DONE')
+
+        def _is_verified_state(value):
+            return str(value or '').upper() in ('VERIFY', 'VERIFIED')
+
+        def _is_pending_state(value):
+            return str(value or '').upper() in ('PENDING', 'PENDING_VERIFY', 'PENDING_SETTLE')
+
+        def _settle_and_confirm(expected_tx=None):
+            settlement = service.settle(refreshed.torob_payment_token)
+            tx_id = str(settlement.get('transactionId') or expected_tx or '')
+            settled_status = service.get_status(refreshed.torob_payment_token)
+            settled_tx, amount_rial = settled_transaction(settled_status)
+            if tx_id and settled_tx != tx_id:
+                raise TorobPayTerminalError(
+                    'شناسه تراکنش تسویه‌شده ترب‌پی مطابقت نداشت.'
+                )
+            if expected_tx and settled_tx != expected_tx:
+                raise TorobPayTerminalError(
+                    'شناسه تراکنش تسویه‌شده ترب‌پی با تأیید مطابقت نداشت.'
+                )
+            return settled_tx, amount_rial
+
         try:
             status = service.get_status(refreshed.torob_payment_token)
             state = str(status.get('status') or '').upper()
-            if state == 'SETTLE':
+            if _is_settled_state(state):
                 transaction_id, amount_rial = settled_transaction(status)
-            elif state == 'PENDING':
+            elif _is_pending_state(state):
                 verification = service.verify(refreshed.torob_payment_token)
                 verified_transaction_id = str(verification.get('transactionId') or '')
                 if not verified_transaction_id:
-                    raise TorobPayError('پاسخ تأیید ترب‌پی شناسه تراکنش ندارد.')
-                settlement = service.settle(refreshed.torob_payment_token)
-                transaction_id = str(settlement.get('transactionId') or '')
-                if transaction_id != verified_transaction_id:
-                    raise TorobPayTerminalError(
-                        'شناسه تراکنش در تأیید و تسویه ترب‌پی یکسان نیست.'
-                    )
-                settled_status = service.get_status(refreshed.torob_payment_token)
-                transaction_id, amount_rial = settled_transaction(settled_status)
-                if transaction_id != verified_transaction_id:
-                    raise TorobPayTerminalError(
-                        'شناسه تراکنش تسویه‌شده ترب‌پی با تأیید مطابقت ندارد.'
-                    )
-            elif state == 'VERIFY':
-                settlement = service.settle(refreshed.torob_payment_token)
-                transaction_id = str(settlement.get('transactionId') or '')
-                if not transaction_id:
-                    raise TorobPayError('پاسخ تسویه ترب‌پی شناسه تراکنش ندارد.')
-                settled_status = service.get_status(refreshed.torob_payment_token)
-                settled_tx, amount_rial = settled_transaction(settled_status)
-                if settled_tx != transaction_id:
-                    raise TorobPayTerminalError(
-                        'شناسه تراکنش تسویه‌شده ترب‌پی مطابقت ندارد.'
-                    )
-                transaction_id = settled_tx
+                    verified_transaction_id = str(status.get('transactionId') or '')
+                transaction_id, amount_rial = _settle_and_confirm(expected_tx=verified_transaction_id or None)
+            elif _is_verified_state(state):
+                expected_tx = str(status.get('transactionId') or '') or None
+                transaction_id, amount_rial = _settle_and_confirm(expected_tx=expected_tx)
             elif state in GATEWAY_TERMINAL_STATES:
                 raise TorobPayTerminalError('تراکنش ترب‌پی لغو یا برگشت خورده است.')
             else:
-                raise TorobPayError('سفارش در وضعیت قابل تأیید ترب‌پی نیست.')
+                # Unknown-but-possibly-confirmable state: try settle before giving up.
+                expected_tx = str(status.get('transactionId') or '') or None
+                try:
+                    transaction_id, amount_rial = _settle_and_confirm(expected_tx=expected_tx)
+                except TorobPayError:
+                    raise TorobPayError(f'وضعیت پرداخت در ترب‌پی قابل تأیید خودکار نیست ({state or "نامشخص"}).')
         except TorobPayTerminalError:
             raise
         except TorobPayError as payment_error:
@@ -527,7 +536,15 @@ def verify_and_create_torobpay_order(payment_session, *, service_cls=None):
                     raise TorobPayTerminalError(
                         'تراکنش ترب‌پی لغو یا برگشت خورده است.'
                     ) from payment_error
-                raise payment_error
+                if _is_verified_state(settled_state):
+                    try:
+                        transaction_id, amount_rial = _settle_and_confirm(
+                            expected_tx=str(settled_status.get('transactionId') or '') or None
+                        )
+                    except TorobPayError:
+                        raise payment_error
+                else:
+                    raise payment_error
 
         if (
             Order.objects.filter(torob_transaction_id=transaction_id)
@@ -1340,23 +1357,66 @@ def verify_and_settle_torobpay_direct_payment_detailed(payment, *, service_cls=N
             amount_matches = False
 
         if not amount_matches:
-            return 'terminal', 'مبلغ سفارش در ترب‌پی با مبلغ پرداخت مطابقت ندارد.'
+            return 'terminal', 'مبلغ سفارش در ترب‌پی با مبلغ پرداخت مطابقت نداشت.'
+
+        def _is_settled_state(value):
+            return str(value or '').upper() in ('SETTLE', 'SETTLED', 'SUCCESS', 'DONE')
+
+        def _is_verified_state(value):
+            return str(value or '').upper() in ('VERIFY', 'VERIFIED')
+
+        def _is_pending_state(value):
+            return str(value or '').upper() in ('PENDING', 'PENDING_VERIFY', 'PENDING_SETTLE')
+
+        def _extract_tx(payload, fallback=''):
+            return str((payload or {}).get('transactionId') or fallback or '')
+
+        def _confirm_settled(expected_tx=None):
+            settled_status = service.get_status(payment.torob_payment_token)
+            settled_state = str(settled_status.get('status') or '').upper()
+            if not _is_settled_state(settled_state):
+                raise TorobPayError(f'وضعیت پرداخت در ترب‌پی قابل تأیید خودکار نیست ({settled_state or "نامشخص"}).')
+            try:
+                settled_amount_matches = int(settled_status.get('amount')) == int(payment.amount) * 10
+            except (TypeError, ValueError):
+                settled_amount_matches = False
+            if not settled_amount_matches:
+                raise TorobPayTerminalError('مبلغ سفارش در ترب‌پی با مبلغ پرداخت مطابقت نداشت.')
+            tx_id = _extract_tx(settled_status, fallback=expected_tx)
+            if not tx_id:
+                raise TorobPayError('پاسخ تسویه ترب‌پی شناسه تراکنش نداشت.')
+            if expected_tx and tx_id != expected_tx:
+                raise TorobPayTerminalError('شناسه تراکنش تسویه‌شده ترب‌پی مطابقت نداشت.')
+            return tx_id
+
+        def _settle_and_confirm(expected_tx=None):
+            settlement = service.settle(payment.torob_payment_token)
+            settled_tx = _extract_tx(settlement, fallback=expected_tx)
+            return _confirm_settled(expected_tx=settled_tx or expected_tx)
 
         state = str(status.get('status') or '').upper()
-        if state == 'SETTLE':
-            tx_id = str(status.get('transactionId') or '')
-        elif state == 'PENDING':
+        current_tx = _extract_tx(status)
+        if _is_settled_state(state):
+            tx_id = current_tx
+            if not tx_id:
+                return 'error', 'پاسخ ترب‌پی شناسه تراکنش نداشت.'
+        elif _is_pending_state(state):
             v = service.verify(payment.torob_payment_token)
-            verified_tx = str(v.get('transactionId') or '')
-            s = service.settle(payment.torob_payment_token)
-            tx_id = str(s.get('transactionId') or verified_tx)
-        elif state == 'VERIFY':
-            s = service.settle(payment.torob_payment_token)
-            tx_id = str(s.get('transactionId') or '')
+            verified_tx = _extract_tx(v, fallback=current_tx)
+            tx_id = _settle_and_confirm(expected_tx=verified_tx or None)
+        elif _is_verified_state(state):
+            tx_id = _settle_and_confirm(expected_tx=current_tx or None)
         elif state in GATEWAY_TERMINAL_STATES:
             return 'terminal', f'وضعیت پرداخت در ترب‌پی: {state}'
         else:
-            return 'error', f'وضعیت پرداخت در ترب‌پی: {state}'
+            # Unknown-but-possibly-confirmable state: try settle before giving up.
+            try:
+                tx_id = _settle_and_confirm(expected_tx=current_tx or None)
+            except TorobPayError:
+                return 'error', f'وضعیت پرداخت در ترب‌پی: {state or "نامشخص"}'
+
+        if not tx_id:
+            return 'error', 'شناسه تراکنش ترب‌پی نامعتبر است.'
 
         if (
             DirectPayment.objects.filter(torob_transaction_id=tx_id)
@@ -1392,9 +1452,13 @@ def verify_and_settle_torobpay_direct_payment_detailed(payment, *, service_cls=N
         try:
             settled_status = service.get_status(payment.torob_payment_token)
             settled_state = str(settled_status.get('status') or '').upper()
-            if settled_state == 'SETTLE':
+            if _is_settled_state(settled_state):
+                try:
+                    settled_amount_matches = int(settled_status.get('amount')) == int(payment.amount) * 10
+                except (TypeError, ValueError):
+                    settled_amount_matches = False
                 tx_id = str(settled_status.get('transactionId') or '')
-                if not (
+                if settled_amount_matches and tx_id and not (
                     DirectPayment.objects.filter(torob_transaction_id=tx_id)
                     .exclude(pk=payment.pk)
                     .exists()
@@ -1405,7 +1469,7 @@ def verify_and_settle_torobpay_direct_payment_detailed(payment, *, service_cls=N
                             pk=payment.pk
                         )
                         if payment.status == DirectPayment.Status.COMPLETED:
-                            return 'completed', 'پرداخت قبلاً تکمیل شده است.'
+                            return 'completed', 'پرداخت قبلاً تأیید شده است.'
                         payment.status = DirectPayment.Status.COMPLETED
                         payment.torob_transaction_id = tx_id
                         payment.ref_id = tx_id
@@ -1425,6 +1489,28 @@ def verify_and_settle_torobpay_direct_payment_detailed(payment, *, service_cls=N
                     return 'completed', 'پرداخت با موفقیت تسویه و تأیید شد.'
             if settled_state in GATEWAY_TERMINAL_STATES:
                 return 'terminal', f'وضعیت پرداخت در ترب‌پی: {settled_state}'
+            if _is_verified_state(settled_state):
+                # Try one more settle/confirm pass when provider reports verified.
+                try:
+                    tx_id = _settle_and_confirm(expected_tx=str(settled_status.get('transactionId') or '') or None)
+                    if tx_id and not (
+                        DirectPayment.objects.filter(torob_transaction_id=tx_id)
+                        .exclude(pk=payment.pk).exists()
+                        or Order.objects.filter(torob_transaction_id=tx_id).exists()
+                    ):
+                        with transaction.atomic():
+                            payment = DirectPayment.objects.select_for_update().get(pk=payment.pk)
+                            if payment.status == DirectPayment.Status.COMPLETED:
+                                return 'completed', 'پرداخت قبلاً تأیید شده است.'
+                            payment.status = DirectPayment.Status.COMPLETED
+                            payment.torob_transaction_id = tx_id
+                            payment.ref_id = tx_id
+                            payment.paid_at = timezone.now()
+                            payment.save(update_fields=['status','torob_transaction_id','ref_id','paid_at','updated_at'])
+                            transaction.on_commit(lambda p_id=payment.id: notify_admin_direct_payment(p_id))
+                        return 'completed', 'پرداخت با موفقیت تسویه و تأیید شد.'
+                except Exception:
+                    pass
         except TorobPayTimeoutError:
             return 'timeout', str(exc)
         except Exception:  # noqa: BLE001 - preserve the original error

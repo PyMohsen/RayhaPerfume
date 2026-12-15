@@ -37,7 +37,7 @@ from .snapshot import (
     validate_canonical_snapshot_content,
 )
 
-from .eitaayar import notify_admin_low_stock
+from .eitaayar import notify_admin_low_stock, notify_admin_new_order
 
 logger = logging.getLogger(__name__)
 _PENDING_BLOCKED_CASE = ContextVar('verified_finalization_pending_case', default=None)
@@ -586,6 +586,12 @@ def finalize_verified_session_payment(
         locked.order = order
         locked.save(update_fields=['status', 'order', 'updated_at'])
 
-        transaction.on_commit(lambda o_id=order.pk: notify_admin_new_order(o_id))
+        def _notify_new_order(o_id=order.pk):
+            try:
+                notify_admin_new_order(o_id)
+            except Exception:  # noqa: BLE001 - notification must not break a verified payment
+                logger.exception('Failed to notify admin for finalized order %s', o_id)
+
+        transaction.on_commit(_notify_new_order)
 
     return order
