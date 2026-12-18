@@ -123,7 +123,8 @@
 
                 <!-- Scrollable Body inside Drawer / Sidebar -->
                 <div class="sidebar-scrollable-body">
-                    <!-- وضعیت کالا -->
+
+                    <!-- Product availability. -->
                     <div class="filter-section is-open" data-filter-group="status">
                         <div class="filter-section-header" onclick="toggleFilterAccordion(this)">
                             <h4 class="filter-title">وضعیت کالا</h4>
@@ -147,7 +148,7 @@
                         </div>
                     </div>
 
-                    <!-- جنسیت -->
+                    <!-- Gender. -->
                     {% if genders %}
                     <div class="filter-section is-open" data-filter-group="gender">
                         <div class="filter-section-header" onclick="toggleFilterAccordion(this)">
@@ -173,7 +174,7 @@
                     </div>
                     {% endif %}
 
-                    <!-- طبع -->
+                    <!-- Nature. -->
                     {% if natures %}
                     <div class="filter-section is-open" data-filter-group="nature">
                         <div class="filter-section-header" onclick="toggleFilterAccordion(this)">
@@ -199,7 +200,7 @@
                     </div>
                     {% endif %}
 
-                    <!-- طعم -->
+                    <!-- Taste. -->
                     {% if tastes %}
                     <div class="filter-section is-open" data-filter-group="taste">
                         <div class="filter-section-header" onclick="toggleFilterAccordion(this)">
@@ -225,7 +226,7 @@
                     </div>
                     {% endif %}
 
-                    <!-- گروه بویایی -->
+                    <!-- Scent family. -->
                     {% if scent_families %}
                     <div class="filter-section is-open" data-filter-group="scent_family">
                         <div class="filter-section-header" onclick="toggleFilterAccordion(this)">
@@ -251,7 +252,7 @@
                     </div>
                     {% endif %}
 
-                    <!-- فصل -->
+                    <!-- Season. -->
                     {% if seasons %}
                     <div class="filter-section is-open" data-filter-group="season">
                         <div class="filter-section-header" onclick="toggleFilterAccordion(this)">
@@ -330,7 +331,8 @@
 
             {% if page_obj.paginator.num_pages > 1 %}
             <div class="pagination-wrapper" id="pagination-wrapper">
-                <!-- وضعیت نتایج و تعداد نمایش -->
+
+                <!-- Results and display count. -->
                 <div class="pagination-info">
                     <span>نمایش</span>
                     <strong class="pagination-info-num">{{ page_obj.start_index|persian_digits }}</strong>
@@ -341,10 +343,11 @@
                     <span>عطر</span>
                 </div>
 
-                <!-- ناوبری صفحات با رعایت استاندارد RTL -->
+                <!-- Right to left page navigation. -->
                 <nav class="pagination-nav" aria-label="صفحه‌بندی محصولات">
                     <ul class="pagination-list">
-                        <!-- دکمه قبلی (در سمت راست به دلیل RTL) -->
+
+                        <!-- Previous button on the right for the right to left layout. -->
                         <li class="pagination-item">
                             {% if page_obj.has_previous %}
                             <a href="?{% url_replace page=page_obj.previous_page_number %}"
@@ -367,7 +370,7 @@
                             {% endif %}
                         </li>
 
-                        <!-- شماره صفحات با الگوی سه‌نقطه هوشمند (Smart Ellipsis) -->
+                        <!-- Page numbers with ellipses. -->
                         <li class="pagination-pages-group">
                             {% for page_num in elided_page_range %}
                                 {% if page_num == paginator.ELLIPSIS or page_num == '…' %}
@@ -386,7 +389,7 @@
                             {% endfor %}
                         </li>
 
-                        <!-- دکمه بعدی (در سمت چپ به دلیل RTL) -->
+                        <!-- Next button on the left for the right to left layout. -->
                         <li class="pagination-item">
                             {% if page_obj.has_next %}
                             <a href="?{% url_replace page=page_obj.next_page_number %}"
@@ -500,7 +503,7 @@ function syncUIState() {
     // 2. Count checked items total and per group
     let totalActive = 0;
     const groups = ['gender', 'nature', 'taste', 'scent_family', 'season'];
-    
+
     // Status checkboxes
     const availCb = form.querySelector('input[name="available"]');
     const discCb = form.querySelector('input[name="discount"]');
@@ -585,7 +588,7 @@ function applyFilters(updateUrl = true) {
 
     for (const [key, value] of formData.entries()) {
         if (value !== '' && value !== null) {
-            // هنگام اعمال فیلتر جدید، شماره صفحه به ۱ ریست می‌شود
+            // Reset the page to 1 when applying new filters.
             if (key !== 'page') {
                 params.append(key, value);
             }
@@ -641,7 +644,7 @@ function applyFilters(updateUrl = true) {
 // AJAX Pagination Navigation
 // ==========================================
 function goToPage(event, pageNum, targetUrl) {
-    // باز شدن در تب جدید با کلید Ctrl/Cmd یا کلیک وسط ماوس
+    // Allow Ctrl, Cmd, and middle clicks to open a new tab.
     if (event && (event.ctrlKey || event.metaKey || event.button === 1)) {
         return;
     }
@@ -649,7 +652,7 @@ function goToPage(event, pageNum, targetUrl) {
         event.preventDefault();
     }
 
-    // بازگشت فوری و نرم به بالای صفحه با کلیک روی شماره صفحه
+    // Scroll smoothly to the top when changing pages.
     window.scrollTo({
         top: 0,
         behavior: 'smooth'
@@ -674,7 +677,7 @@ function goToPage(event, pageNum, targetUrl) {
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, 'text/html');
 
-        // جایگزینی محتوای بخش محصولات و پیجینیشن
+        // Replace the product results and pagination.
         const newShopContent = doc.querySelector('.shop-content');
         if (shopContent && newShopContent) {
             shopContent.innerHTML = newShopContent.innerHTML;
@@ -682,7 +685,7 @@ function goToPage(event, pageNum, targetUrl) {
 
         updateResultCounters(doc);
 
-        // اطمینان از قرارگیری در بالای صفحه پس از لود کامل محصولات جدید
+        // Keep the viewport at the top after loading the new products.
         window.scrollTo({
             top: 0,
             behavior: 'smooth'
@@ -704,7 +707,7 @@ function goToPage(event, pageNum, targetUrl) {
 function removeFilter(type, value) {
     const form = document.getElementById('filter-form');
     if (!form) return;
-    
+
     if (type === 'available' || type === 'discount') {
         const input = form.querySelector(`input[name="${type}"]`);
         if (input) input.checked = false;

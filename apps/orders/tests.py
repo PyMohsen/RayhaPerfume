@@ -1,5 +1,4 @@
 import io
-import os
 from unittest.mock import patch
 from PIL import Image
 
@@ -19,7 +18,6 @@ from apps.orders.models import (
     CouponCode,
 )
 from apps.products.models import Perfume, PerfumeVariant
-
 
 @override_settings(SECURE_SSL_REDIRECT=False)
 class OrderPaymentFlowTests(TestCase):
@@ -409,7 +407,7 @@ class OrderPaymentFlowTests(TestCase):
         self.assertEqual(Order.objects.count(), 1)
         order = Order.objects.first()
         self.assertEqual(order.order_number, ps.session_key)
-        self.assertEqual(order.status, Order.Status.PROCESSING)  # "در حال پردازش"
+        self.assertEqual(order.status, Order.Status.PROCESSING)  # Processing.
         self.assertEqual(order.payment_ref_num, 'REF-111222')
         self.assertEqual(order.ref_id, 'RRN-999888')
 
@@ -960,7 +958,7 @@ class DirectPaymentTests(TestCase):
         }
         self.client.force_login(self.user)
         response = self.client.post('/pay/', {
-            'amount': '۵۰,۰۰۰',  # ورودی فارسی همراه با کاما
+            'amount': '۵۰,۰۰۰',  # Persian input with a comma.
             'payment_method': 'sep',
             'description': 'بابت تست درگاه سپ'
         })
@@ -1050,12 +1048,12 @@ class DirectPaymentTests(TestCase):
         """کال‌بک ترب‌پی در صورت تأیید تسویه، پرداخت را موفق ثبت می‌کند"""
         mock_get_status.return_value = {
             'status': 'SETTLE',
-            'amount': 500000,  # ریال
+            'amount': 500000,  # Rials.
             'transactionId': 'TX-TOROB-777'
         }
         payment = DirectPayment.objects.create(
             user=self.user,
-            amount=50000,  # تومان
+            amount=50000,  # Tomans.
             payment_method='torobpay',
             torob_payment_token='token_torob_test',
             status=DirectPayment.Status.PENDING
@@ -1131,7 +1129,6 @@ class DirectPaymentTests(TestCase):
             ref_id='12345678'
         )
 
-        # کاربر صاحب پرداخت
         self.client.force_login(self.user)
         response = self.client.get(f'/pay/result/{payment.tracking_number}/')
         self.assertEqual(response.status_code, 200)
@@ -1139,7 +1136,6 @@ class DirectPaymentTests(TestCase):
         self.assertContains(response, 'پرداخت با موفقیت انجام شد')
         self.assertContains(response, payment.tracking_number)
 
-        # کاربر بدون لاگین اما دارای مجوز کوتاه‌عمر پرداخت (حالت بازگشت از درگاه)
         self.client.logout()
         grant = PaymentResultGrant.issue_for_direct_payment(payment)
         session = self.client.session
@@ -1150,13 +1146,11 @@ class DirectPaymentTests(TestCase):
         self.assertTemplateUsed(response_session, 'orders/pay_result_limited.html')
         self.assertContains(response_session, payment.tracking_number)
 
-        # کاربر غریبه بدون لاگین و بدون مجوز (هدایت به لاگین)
         self.client.session.flush()
         response_anon = self.client.get(f'/pay/result/{payment.tracking_number}/')
         self.assertEqual(response_anon.status_code, 302)
         self.assertIn('/accounts/login/', response_anon.url)
 
-        # کاربر لاگین‌کرده دیگر (غیره)
         self.client.force_login(self.other_user)
         response_other = self.client.get(f'/pay/result/{payment.tracking_number}/')
         self.assertEqual(response_other.status_code, 302)
@@ -2850,10 +2844,4 @@ class PaymentReconciliationAndAdminSafetyTests(TestCase):
         )
         self.assertEqual(mock_verify.call_count, 2)
         self.assertEqual(Order.objects.filter(order_number=ps.session_key).count(), 1)
-
-
-
-
-
-
 

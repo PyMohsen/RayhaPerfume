@@ -28,7 +28,7 @@
             <span class="breadcrumb-current">سؤالات متداول</span>
         </nav>
 
-        <!-- بخش Hero -->
+        <!-- Hero section. -->
         <section class="faq-hero" aria-labelledby="faq-hero-title">
             <div class="faq-hero-eyebrow">
                 <span class="faq-hero-eyebrow-dot" aria-hidden="true"></span>
@@ -40,7 +40,8 @@
         </section>
 
         {% if categories %}
-        <!-- بخش دسته‌بندی‌ها -->
+
+        <!-- Categories. -->
         <section class="faq-categories-block" aria-label="دسته‌بندی سؤالات متداول">
             <div class="faq-categories-toolbar">
                 <span class="faq-categories-heading">دسته‌بندی پرسش‌ها</span>
@@ -76,7 +77,7 @@
             </div>
         </section>
 
-        <!-- بخش Accordion -->
+        <!-- Accordion. -->
         <section class="faq-sections-stack" aria-label="فهرست پرسش و پاسخ‌ها">
             {% for category in categories %}
             <section
@@ -133,7 +134,8 @@
             {% endfor %}
         </section>
         {% else %}
-        <!-- حالت خالی بدون هیچ سؤال هاردکدشده -->
+
+        <!-- Empty state without hardcoded questions. -->
         <section class="faq-empty-card" aria-live="polite">
             <div class="faq-empty-icon">
                 {% render_faq_icon 'help-circle' %}
@@ -143,7 +145,7 @@
         </section>
         {% endif %}
 
-        <!-- بخش پایانی -->
+        <!-- Closing section. -->
         <section class="faq-cta-card" aria-labelledby="faq-cta-title">
             <div class="faq-cta-content">
                 <div class="faq-cta-icon">

@@ -26,7 +26,6 @@ _ALLOWED_TAGS = frozenset({
 _ALLOWED_SCHEMES = frozenset({'', 'http', 'https', 'mailto', 'tel'})
 _BULLET_LINE_RE = re.compile(r'^(?:[-*•])\s+(.+)$')
 
-
 def _is_safe_href(raw_href):
     """بررسی امن بودن آدرس لینک و مسدودسازی اسکیماهای خطرناک مانند javascript: و data:."""
     if not raw_href:
@@ -77,7 +76,7 @@ class _FAQAnswerSanitizer(HTMLParser):
             attr_dict = {k.lower(): v for k, v in attrs if k}
             safe_href = _is_safe_href(attr_dict.get('href', ''))
             if not safe_href:
-                # لینک بدون آدرس امن به‌صورت متن ساده رندر می‌شود تا تگ بی‌اثر نماند
+                # Keep unsafe links as plain text without generating an anchor.
                 self.open_stack.append(('a', False))
                 return
             attrs_out = [f'href="{html.escape(safe_href, quote=True)}"']
@@ -218,7 +217,6 @@ def extract_faq_plain_text(value):
     unescaped = html.unescape(without_tags)
     return ' '.join(unescaped.split())
 
-
 _SVG_PATHS = {
     'sparkles': (
         '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>'
@@ -277,7 +275,6 @@ _SVG_PATHS = {
     ),
 }
 
-
 @register.simple_tag
 def render_faq_icon(icon_name):
     """رندر امن آیکون SVG دسته‌بندی یا ایموجی انتخاب‌شده بدون امکان تزریق HTML."""
@@ -291,7 +288,7 @@ def render_faq_icon(icon_name):
             f'{paths}</svg>'
         )
 
-    # اگر مقدار ایموجی یا علامت تک‌کاراکتری ایمن باشد به‌صورت escape‌شده نمایش داده می‌شود
+    # Escape selected symbols before marking the resulting span as safe markup.
     if key and len(key) <= 4 and not re.search(r'[<>&"\'a-zA-Z0-9]', key):
         return mark_safe(
             f'<span class="faq-cat-emoji" aria-hidden="true">{html.escape(key)}</span>'

@@ -15,13 +15,12 @@ from .forms import ContactForm
 from .models import SiteSettings, Slider, FAQCategory, FAQ
 from .templatetags.faq_tags import extract_faq_plain_text
 
-
 @xframe_options_exempt
 def home_view(request):
     """صفحه اصلی"""
     sliders = Slider.objects.filter(is_active=True)
 
-    # فقط عطرهای فعال با موجودی بیشتر از صفر در صفحه اصلی نمایش داده می‌شوند
+    # Show only active perfumes with stock on the home page.
     available_perfumes = Perfume.objects.filter(
         is_active=True,
         variants__stock__gt=0,
@@ -47,13 +46,13 @@ def home_view(request):
         .distinct()[:8]
     )
 
-    # دسته‌بندی‌ها
+    # Categories.
     genders = Gender.objects.all()
     natures = Nature.objects.all()
     tastes = Taste.objects.all()
     seasons = Season.objects.all()
 
-    # عطرهای تخفیف‌دار موجود (تخفیف بیشتر از صفر و موجودی انبار بیشتر از صفر)
+    # Available perfumes with a positive discount.
     discounted_perfumes = (
         Perfume.objects.filter(
             is_active=True,
@@ -64,7 +63,7 @@ def home_view(request):
         .distinct()[:8]
     )
 
-    # عطرهای مردانه موجود
+    # Available men's perfumes.
     men_perfumes = (
         available_perfumes.filter(
             Q(gender__slug='مردانه')
@@ -74,7 +73,7 @@ def home_view(request):
         .distinct()[:8]
     )
 
-    # عطرهای زنانه موجود
+    # Available women's perfumes.
     women_perfumes = (
         available_perfumes.filter(
             Q(gender__slug='زنانه')
@@ -84,7 +83,7 @@ def home_view(request):
         .distinct()[:8]
     )
 
-    # آخرین مقالات مجله عطر
+    # Latest magazine articles.
     latest_magazine_articles = list(
         Article.objects.published()
         .select_related('category', 'author')

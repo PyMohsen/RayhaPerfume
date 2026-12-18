@@ -14,11 +14,9 @@ from typing import Any, Dict, Optional, Union
 
 import requests
 from django.conf import settings
-from django.db import transaction
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
-
 
 def format_datetime_jalali(dt) -> str:
     """تبدیل تاریخ و زمان میلادی به شمسی با فرمت خوانا"""
@@ -41,7 +39,7 @@ class EitaayarService:
     سرویس ارسال پیام و اعلان به کانال یا گروه در پیام‌رسان ایتا از طریق ایتایار
     """
     BASE_URL = 'https://eitaayar.ir/api'
-    TIMEOUT = 10  # ثانیه
+    TIMEOUT = 10  # seconds
 
     def __init__(self, token: Optional[str] = None, chat_id: Optional[str] = None):
         raw_token = getattr(settings, 'EITAAYAR_TOKEN', '') if token is None else token
@@ -163,11 +161,11 @@ def _get_admin_domain() -> str:
     domain = getattr(settings, 'SITE_DOMAIN', 'rayhaperfume.ir').strip()
     return domain.removeprefix('https://').removeprefix('http://').rstrip('/')
 
-
-# ==============================================================================
-# توابع ارسال اعلان رویدادهای مختلف سفارش به گروه ادمین
 # ==============================================================================
 
+# ==============================================================================
+
+# Send order event notifications to the admin group.
 def notify_admin_new_order(order_or_id: Union[int, Any]) -> None:
     """
     ارسال اعلان ثبت سفارش جدید و پرداخت‌شده به گروه ادمین
@@ -183,7 +181,7 @@ def notify_admin_new_order(order_or_id: Union[int, Any]) -> None:
         logger.error('Could not load order %s for Eitaa notification: %s', order_or_id, exc)
         return
 
-    # جمع‌آوری و فرمت‌بندی اقلام سفارش
+    # Collect and format order items.
     items = list(order.items.all())
     items_lines = []
     for idx, item in enumerate(items, 1):
@@ -192,7 +190,7 @@ def notify_admin_new_order(order_or_id: Union[int, Any]) -> None:
         )
     items_summary = '\n'.join(items_lines) if items_lines else '  (بدون قلم)'
 
-    # فرمت اطلاعات تخفیف
+    # Format discount information.
     discount_parts = []
     if order.discount_amount > 0:
         discount_parts.append(f'تخفیف محصولات: {order.discount_amount:,} تومان')
@@ -201,10 +199,10 @@ def notify_admin_new_order(order_or_id: Union[int, Any]) -> None:
         discount_parts.append(f'کوپن تخفیف{coupon_code}: {order.coupon_discount:,} تومان')
     discount_line = f'🏷 تخفیف‌ها: {" | ".join(discount_parts)}\n' if discount_parts else ''
 
-    # یادداشت مشتری
+    # Customer note.
     note_line = f'💬 یادداشت مشتری:\n{order.note.strip()}\n\n' if order.note else ''
 
-    # لینک پنل مدیریت
+    # Admin panel link.
     domain = _get_admin_domain()
     protocol = 'http' if getattr(settings, 'DEBUG', False) else 'https'
     admin_url = f'{protocol}://{domain}/admin/orders/order/{order.id}/change/'

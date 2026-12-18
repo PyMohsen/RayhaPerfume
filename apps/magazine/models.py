@@ -30,7 +30,6 @@ RESERVED_ARTICLE_SLUGS = frozenset({
     'comments',
 })
 
-
 def _build_unique_slug(model_cls, instance, source_value, fallback='item', reserved=None):
     """ساخت اسلاگ یکتا با پشتیبانی از حروف فارسی و انگلیسی."""
     reserved = reserved or set()
@@ -353,7 +352,7 @@ class Article(models.Model):
         help_text='علاوه بر کارت‌های عطر داخل متن، می‌توانید محصولات مرتبط دیگری هم انتخاب کنید.',
     )
 
-    # تنظیمات انتشار و نمایش
+    # Publication and display settings.
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -398,7 +397,7 @@ class Article(models.Model):
         verbose_name='امکان ثبت دیدگاه',
     )
 
-    # فیلدهای مستقل سئو (SEO)
+    # Independent SEO fields.
     seo_title = models.CharField(
         max_length=200,
         blank=True,
@@ -486,7 +485,8 @@ class Article(models.Model):
 
     def save(self, *args, **kwargs):
         update_fields = kwargs.get('update_fields')
-        # برای عملیات سبک مانند افزایش views_count فقط فیلدهای مورد نظر آپدیت شوند
+
+        # For lightweight operations such as view increments, update only the requested fields.
         if update_fields and set(update_fields) <= {'views_count'}:
             super().save(*args, **kwargs)
             return
@@ -507,14 +507,13 @@ class Article(models.Model):
         if self.status == self.Status.PUBLISHED and not self.published_at:
             self.published_at = timezone.now()
 
-        # پاک‌سازی HTML برای جلوگیری از XSS و محاسبه خودکار زمان مطالعه
         self.content = sanitize_magazine_html(self.content)
         if self.reading_time_override:
             self.estimated_reading_time = max(1, int(self.reading_time_override))
         else:
             self.estimated_reading_time = estimate_reading_time(self.content)
 
-        # ذخیره ابعاد تصویر شاخص برای جلوگیری از CLS
+        # Store featured image dimensions to prevent layout shifts.
         if self.featured_image:
             w, h = read_image_dimensions(self.featured_image)
             self.featured_image_width = w

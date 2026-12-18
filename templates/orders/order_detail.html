@@ -24,7 +24,7 @@
                         <div class="progress-line-bg"></div>
                         <div class="progress-line-fill"></div>
 
-                        <!-- مرحله ۱: آماده‌سازی -->
+                        <!-- Stage 1: Preparation. -->
                         <div class="progress-step" data-step="1">
                             <div class="step-icon">
                                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
@@ -36,7 +36,7 @@
                             <span class="step-label">آماده‌سازی سفارش</span>
                         </div>
 
-                        <!-- مرحله ۲: ارسال -->
+                        <!-- Stage 2: Shipping. -->
                         <div class="progress-step" data-step="2">
                             <div class="step-icon">
                                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
@@ -47,7 +47,7 @@
                             <span class="step-label">در حال ارسال</span>
                         </div>
 
-                        <!-- مرحله ۳: تحویل -->
+                        <!-- Stage 3: Delivery. -->
                         <div class="progress-step" data-step="3">
                             <div class="step-icon">
                                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
@@ -461,14 +461,13 @@
             return;
         }
 
-        // ۱. بررسی حجم فایل
+        // Check the file size, extension, and MIME type before showing a preview.
         if (file.size > MAX_SIZE) {
             showUploadError('حجم تصویر نباید بیشتر از ۵ مگابایت باشد (حجم فایل انتخابی: ' + formatFileSize(file.size) + ').');
             resetFileInput();
             return;
         }
 
-        // ۲. بررسی پسوند
         const fileName = file.name || '';
         const ext = ('.' + fileName.split('.').pop()).toLowerCase();
         if (!ALLOWED_EXTS.includes(ext)) {
@@ -477,14 +476,13 @@
             return;
         }
 
-        // ۳. بررسی نوع MIME
         if (file.type && !ALLOWED_MIMES.includes(file.type.toLowerCase())) {
             showUploadError('نوع محتوای فایل معتبر نیست.');
             resetFileInput();
             return;
         }
 
-        // نمایش پیش‌نمایش
+        // Show the preview.
         const reader = new FileReader();
         reader.onload = function(e) {
             if (previewImg) previewImg.src = e.target.result;

@@ -18,7 +18,7 @@ _SKIP_TAGS = frozenset({
     'svg', 'math', 'noscript', 'template', 'form', 'input',
     'textarea', 'button', 'select', 'option', 'meta', 'link', 'base',
 })
-# توجه: iframe تنها از طریق تبدیل امن به ویدئو یا آدرس‌های مجاز ویدئویی مجاز است
+
 _ALLOWED_VIDEO_HOSTS = frozenset({
     'aparat.com', 'www.aparat.com',
     'youtube.com', 'www.youtube.com', 'youtu.be', 'www.youtube-nocookie.com',
@@ -67,7 +67,6 @@ _ALLOWED_DATA_ATTRS = frozenset({
 })
 _WORDS_PER_MINUTE_FA = 185
 
-
 def is_safe_href(raw_href):
     """بررسی امن بودن آدرس لینک و مسدودسازی اسکیماهای خطرناک."""
     if not raw_href:
@@ -108,7 +107,7 @@ def build_safe_video_embed(raw_url):
     cleaned = str(raw_url).strip()
     parsed = urlsplit(cleaned)
 
-    # فایل ویدئوی مستقیم MP4 / WebM
+    # Direct MP4 or WebM video file.
     path_lower = parsed.path.lower()
     if path_lower.endswith(('.mp4', '.webm', '.ogg')):
         safe_src = is_safe_media_src(cleaned)
@@ -123,7 +122,7 @@ def build_safe_video_embed(raw_url):
     if host not in _ALLOWED_VIDEO_HOSTS:
         return None, ''
 
-    # آپارات
+    # Aparat.
     if 'aparat.com' in host:
         match = re.search(r'/v/([a-zA-Z0-9_-]+)', parsed.path)
         if not match:
@@ -135,7 +134,7 @@ def build_safe_video_embed(raw_url):
             return 'iframe', f'https://www.aparat.com{parsed.path}'
         return None, ''
 
-    # یوتیوب
+    # YouTube.
     if host in ('youtu.be',):
         vid = parsed.path.strip('/').split('/')[0]
         if re.match(r'^[a-zA-Z0-9_-]{6,20}$', vid):
@@ -155,7 +154,7 @@ def build_safe_video_embed(raw_url):
             return 'iframe', f'https://www.youtube-nocookie.com/embed/{vid}'
         return None, ''
 
-    # ویمئو
+    # Vimeo.
     if 'vimeo.com' in host:
         match = re.search(r'/(?:video/)?(\d+)', parsed.path)
         if match:
@@ -364,7 +363,6 @@ class _MagazineHTMLProcessor(HTMLParser):
                 self._skip_stack.append(tag)
             return
 
-        # حذف کامل تگ‌های خطرناک
         if tag in _SKIP_TAGS:
             if tag == 'iframe':
                 kind, safe_url = build_safe_video_embed(attrs_dict.get('src', ''))
@@ -381,7 +379,7 @@ class _MagazineHTMLProcessor(HTMLParser):
             self._skip_stack.append(tag)
             return
 
-        # کارت معرفی عطر داخل متن
+        # Perfume card embedded in the article.
         if self._perfume_embed_depth > 0:
             if tag not in _VOID_TAGS:
                 self._perfume_embed_depth += 1
@@ -401,14 +399,14 @@ class _MagazineHTMLProcessor(HTMLParser):
                 self.parts.append(token)
                 self._perfume_embed_depth = 1
                 return
-            # اگر فقط پاک‌سازی بدون جایگذاری کارت انجام می‌شود، تگ استاندارد را حفظ کن
+
             if not self.perfume_placeholders and raw_pid.isdigit():
                 note_attr = f' data-custom-note="{html.escape(custom_note[:250], quote=True)}"' if custom_note else ''
                 self.parts.append(f'<div class="rayha-perfume-embed" data-perfume-id="{int(raw_pid)}"{note_attr}></div>')
                 self._perfume_embed_depth = 1
                 return
 
-        # بلوک ویدئوی سفارشی
+        # Custom video block.
         if self._video_figure_depth > 0:
             if tag not in _VOID_TAGS:
                 self._video_figure_depth += 1
@@ -418,7 +416,8 @@ class _MagazineHTMLProcessor(HTMLParser):
             video_url = (attrs_dict.get('data-video-url') or '').strip()
             caption = (attrs_dict.get('data-caption') or '').strip()
             if video_url:
-                if self.inject_toc:  # در حالت رندر نهایی، به بازیکن امن تبدیل شود
+                # Final rendering converts editor placeholders to validated player markup.
+                if self.inject_toc:
                     rendered = self._render_video_markup(video_url, caption)
                     if rendered:
                         self.parts.append(rendered)
@@ -432,7 +431,7 @@ class _MagazineHTMLProcessor(HTMLParser):
                 self._video_figure_depth = 1
                 return
 
-        # oembed از CKEditor MediaEmbed
+        # CKEditor MediaEmbed oEmbed.
         if self._oembed_depth > 0:
             if tag not in _VOID_TAGS:
                 self._oembed_depth += 1
@@ -455,7 +454,6 @@ class _MagazineHTMLProcessor(HTMLParser):
         if mapped_tag not in _ALLOWED_TAGS:
             return
 
-        # لینک بدون آدرس امن -> فقط متن
         if mapped_tag == 'a' and not is_safe_href(attrs_dict.get('href', '')):
             self.open_stack.append(('a', False, False))
             return
@@ -466,7 +464,7 @@ class _MagazineHTMLProcessor(HTMLParser):
                 self.open_stack.append((mapped_tag, False, False))
             return
 
-        # تزریق شناسه TOC روی H2, H3, H4
+        # Add table of contents IDs to H2, H3, and H4 headings.
         if self.inject_toc and mapped_tag in _HEADING_TAGS:
             self._toc_counter += 1
             heading_id = f'sec-{self._toc_counter}'

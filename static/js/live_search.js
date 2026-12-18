@@ -1,9 +1,9 @@
+
 /**
- * Rayha Perfume — Live Search (Autocomplete)
- * جستجوی لحظه‌ای با تکمیل خودکار
+ * Rayha Perfume - Live Search (Autocomplete)
+ * Instant search with autocomplete
  * Supports both desktop (glass-search-input) and mobile (mobile-search-input)
  */
-
 (function () {
     'use strict';
 

@@ -411,7 +411,8 @@
         <!-- Reviews Tab -->
         <div class="tab-content" id="tab-reviews">
             <div class="reviews-section">
-                <!-- فرم ثبت نظر -->
+
+                <!-- Review form. -->
                 {% if user.is_authenticated %}
                 <div class="review-form-card">
                     <h3 class="review-form-title">
@@ -446,7 +447,7 @@
                 </div>
                 {% endif %}
 
-                <!-- لیست نظرات -->
+                <!-- Review list. -->
                 {% if reviews %}
                 <div class="reviews-list">
                     {% for review in reviews %}
@@ -505,7 +506,7 @@
                             {% endif %}
                         </div>
 
-                        <!-- فرم پاسخ -->
+                        <!-- Reply form. -->
                         {% if user.is_authenticated %}
                         <div class="reply-form-container" id="reply-form-{{ review.id }}" style="display: none;">
                             <form action="{% url 'products:add_review' slug=perfume.slug %}" method="post" class="reply-form">
@@ -526,7 +527,7 @@
                         </div>
                         {% endif %}
 
-                        <!-- پاسخ‌ها -->
+                        <!-- Replies. -->
                         {% for reply in review.replies.all %}
                         {% if reply.is_approved %}
                         <div class="review-reply">
@@ -562,14 +563,14 @@
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if reply.id in user_liked_reviews %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                         <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                                     </svg>
-                                    <span class="like-count">{{ reply.likes.count|persian_digits }}</span>
+                                    <span class="like-count">{{ reply.total_likes|persian_digits }}</span>
                                 </button>
                                 {% else %}
                                 <span class="review-action-btn review-like-static">
                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                         <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                                     </svg>
-                                    <span class="like-count">{{ reply.likes.count|persian_digits }}</span>
+                                    <span class="like-count">{{ reply.total_likes|persian_digits }}</span>
                                 </span>
                                 {% endif %}
                             </div>
@@ -579,6 +580,17 @@
                     </div>
                     {% endfor %}
                 </div>
+                {% if reviews.has_other_pages %}
+                <nav class="reviews-pagination" aria-label="صفحه‌بندی نظرات">
+                    {% if reviews.has_previous %}
+                    <a class="btn btn-outline" href="?reviews_page={{ reviews.previous_page_number }}#tab-reviews">نظرات قبلی</a>
+                    {% endif %}
+                    <span>صفحه {{ reviews.number|persian_digits }} از {{ reviews.paginator.num_pages|persian_digits }}</span>
+                    {% if reviews.has_next %}
+                    <a class="btn btn-outline" href="?reviews_page={{ reviews.next_page_number }}#tab-reviews">نظرات بعدی</a>
+                    {% endif %}
+                </nav>
+                {% endif %}
                 {% else %}
                 <div class="reviews-empty">
                     <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--gray-300)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
@@ -619,6 +631,11 @@ document.querySelectorAll('.tab-btn').forEach(btn => {
         document.getElementById('tab-' + this.dataset.tab).classList.add('active');
     });
 });
+
+if (new URLSearchParams(window.location.search).has('reviews_page')) {
+    const reviewsTab = document.querySelector('.tab-btn[data-tab="reviews"]');
+    if (reviewsTab) reviewsTab.click();
+}
 
 // Variant selection
 const addCartBtn = document.getElementById('btn-add-cart');

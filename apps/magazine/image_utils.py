@@ -8,11 +8,10 @@ from django.core.files.base import ContentFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 ALLOWED_IMAGE_EXTENSIONS = frozenset({'jpg', 'jpeg', 'png', 'webp', 'gif'})
-MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024  # ۵ مگابایت
+MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB.
 MAX_CONTENT_IMAGE_WIDTH = 1600
 MAX_FEATURED_IMAGE_WIDTH = 1600
 MAX_AVATAR_IMAGE_WIDTH = 600
-
 
 class ImageValidationError(ValueError):
     """خطای اعتبارسنجی فایل تصویر آپلودشده."""
@@ -68,7 +67,6 @@ def optimize_image_to_webp(
             filename = f'{base_name or uuid4().hex}.gif'
             return ContentFile(raw_bytes, name=filename), width, height
 
-        # تصحیح چرخش تصویر و حذف خودکار EXIF
         transposed = ImageOps.exif_transpose(img)
 
         if transposed.mode in ('RGBA', 'LA') or (

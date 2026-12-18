@@ -1,7 +1,7 @@
 """پنل مدیریت سیستم مجله عطر رایحا."""
 
 from django.contrib import admin, messages
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.http import HttpResponseRedirect
 from django.urls import reverse
 from django.utils import timezone
@@ -24,7 +24,6 @@ from .models import (
     MagazineCategory,
     Tag,
 )
-
 
 @admin.register(Author)
 class AuthorAdmin(admin.ModelAdmin):

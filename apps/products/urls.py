@@ -10,15 +10,15 @@ urlpatterns = [
     path('wishlist/', views.wishlist_view, name='wishlist'),
     path('wishlist/toggle/', views.toggle_wishlist_view, name='toggle_wishlist'),
 
-    # فیلتر بر اساس دسته‌بندی (str برای پشتیبانی از اسلاگ فارسی)
+    # Filter by category. Use str to support Persian slugs.
     path('gender/<str:slug>/', views.products_by_gender_view, name='by_gender'),
     path('nature/<str:slug>/', views.products_by_nature_view, name='by_nature'),
     path('taste/<str:slug>/', views.products_by_taste_view, name='by_taste'),
 
-    # نظرات
+    # Reviews.
     path('<str:slug>/reviews/add/', views.add_review_view, name='add_review'),
     path('reviews/<int:review_id>/like/', views.toggle_review_like_view, name='toggle_review_like'),
 
-    # جزئیات محصول (باید آخرین URL باشد)
+    # Keep the product detail route last.
     path('<str:slug>/', views.product_detail_view, name='detail'),
 ]

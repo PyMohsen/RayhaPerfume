@@ -6,18 +6,16 @@ from django.views.decorators.http import require_POST
 from apps.products.models import PerfumeVariant
 from .cart import Cart
 
-
 def cart_detail_view(request):
     """نمایش سبد خرید"""
     cart = Cart(request)
     items = cart.get_items()
+    totals = cart.get_totals(items)
 
     context = {
         'cart': cart,
         'items': items,
-        'total_price': cart.get_total_price(),
-        'total_original_price': cart.get_total_original_price(),
-        'total_discount': cart.get_total_discount(),
+        **totals,
     }
     return render(request, 'cart/cart_detail.html', context)
 
@@ -38,7 +36,7 @@ def cart_add_view(request):
 
     variant = get_object_or_404(PerfumeVariant, id=variant_id)
 
-    # بررسی موجودی
+    # Check availability.
     if not variant.is_available:
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({
@@ -47,7 +45,7 @@ def cart_add_view(request):
         messages.error(request, 'این محصول موجود نیست.')
         return redirect(variant.perfume.get_absolute_url())
 
-    # بررسی تعداد با موجودی
+    # Check the requested quantity against stock.
     cart = Cart(request)
     current_qty = 0
     variant_str = str(variant.id)
@@ -65,10 +63,11 @@ def cart_add_view(request):
     cart.add(variant, quantity)
 
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        totals = cart.get_totals()
         return JsonResponse({
             'message': 'محصول به سبد خرید اضافه شد',
             'cart_count': len(cart),
-            'total_price': cart.get_total_price(),
+            'total_price': totals['total_price'],
         })
 
     messages.success(request, 'محصول به سبد خرید اضافه شد.')
@@ -83,12 +82,11 @@ def cart_remove_view(request):
     cart.remove(variant_id)
 
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        totals = cart.get_totals()
         return JsonResponse({
             'message': 'محصول از سبد خرید حذف شد',
             'cart_count': len(cart),
-            'total_price': cart.get_total_price(),
-            'total_original_price': cart.get_total_original_price(),
-            'total_discount': cart.get_total_discount(),
+            **totals,
         })
 
     messages.success(request, 'محصول از سبد خرید حذف شد.')
@@ -122,17 +120,16 @@ def cart_update_view(request):
     cart = Cart(request)
     cart.update_quantity(variant_id, quantity)
 
-    # محاسبه مجدد
+    # Recalculate the item total.
     item_total = variant.final_price * quantity
 
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        totals = cart.get_totals()
         return JsonResponse({
             'message': 'سبد خرید به‌روزرسانی شد',
             'cart_count': len(cart),
             'item_total': item_total,
-            'total_price': cart.get_total_price(),
-            'total_original_price': cart.get_total_original_price(),
-            'total_discount': cart.get_total_discount(),
+            **totals,
         })
 
     messages.success(request, 'سبد خرید به‌روزرسانی شد.')

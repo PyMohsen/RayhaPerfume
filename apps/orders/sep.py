@@ -3,7 +3,6 @@ import time
 
 from django.conf import settings
 
-
 class SepPaymentService:
     """درگاه پرداخت اینترنتی سپ (پرداخت الکترونیک سامان)."""
 
@@ -20,7 +19,7 @@ class SepPaymentService:
             return {'success': False, 'error': 'شناسه ترمینال درگاه سپ تنظیم نشده است.'}
 
         data = {
-            # نام پارامترها مطابق مستند SEP حساس به بزرگی/کوچکی حروف است.
+            # SEP parameter names are case sensitive.
             'action': 'token',
             'TerminalId': self.terminal_id,
             'Amount': int(amount) * 10,
@@ -44,7 +43,7 @@ class SepPaymentService:
             return {
                 'success': True,
                 'token': str(token),
-                # ترمینال‌های Neo-PG آدرس پرداخت را در header پاسخ برمی‌گردانند.
+                # Neo-PG terminals return the payment URL in a response header.
                 'url': response.headers.get('X-IPG-Url') or self.PAYMENT_URL,
             }
         return {

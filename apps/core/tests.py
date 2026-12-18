@@ -11,7 +11,6 @@ from apps.core.models import SiteSettings, FAQCategory, FAQ
 from apps.core.views import return_policy_view, faq_view
 from apps.products.models import Perfume, Gender, PerfumeVariant
 
-
 class ReturnPolicyViewTest(TestCase):
     def setUp(self):
         self.client = Client()
@@ -116,7 +115,7 @@ class HomePageStockFilteringTests(TestCase):
         self.gender_male = Gender.objects.create(name='مردانه', slug='مردانه')
         self.gender_female = Gender.objects.create(name='زنانه', slug='زنانه')
 
-        # عطر موجود مردانه (ویژه و محبوب)
+        # Available men's perfume, featured and popular.
         self.perfume_in_stock_men = Perfume.objects.create(
             name='عطر موجود مردانه',
             name_en='In Stock Men Perfume',
@@ -135,7 +134,7 @@ class HomePageStockFilteringTests(TestCase):
             sku='SKU-MEN-IN-STOCK',
         )
 
-        # عطر موجود زنانه (تخفیف‌دار)
+        # Available women's perfume with a discount.
         self.perfume_in_stock_women = Perfume.objects.create(
             name='عطر موجود زنانه',
             name_en='In Stock Women Perfume',
@@ -155,7 +154,7 @@ class HomePageStockFilteringTests(TestCase):
             sku='SKU-WOMEN-IN-STOCK',
         )
 
-        # عطر ناموجود (موجودی صفر)
+        # Unavailable perfume with zero stock.
         self.perfume_out_of_stock = Perfume.objects.create(
             name='عطر ناموجود تستی',
             name_en='Out Of Stock Perfume',
@@ -174,7 +173,7 @@ class HomePageStockFilteringTests(TestCase):
             sku='SKU-OUT-OF-STOCK',
         )
 
-        # عطر تخفیف‌دار ولی ناموجود
+        # Discounted perfume with no stock.
         self.perfume_discounted_out_of_stock = Perfume.objects.create(
             name='عطر تخفیف‌دار ناموجود',
             name_en='Discounted Out Of Stock Perfume',
@@ -193,7 +192,7 @@ class HomePageStockFilteringTests(TestCase):
             sku='SKU-DISCOUNTED-OUT-OF-STOCK',
         )
 
-        # عطر بدون هیچ واریانتی
+        # Perfume without variants.
         self.perfume_no_variants = Perfume.objects.create(
             name='عطر بدون واریانت',
             name_en='No Variants Perfume',
@@ -241,11 +240,13 @@ class HomePageStockFilteringTests(TestCase):
         response = self.client.get(reverse('core:home'))
         self.assertEqual(response.status_code, 200)
 
-        # مردانه موجود
+        # Available men's perfume.
         self.assertIn(self.perfume_in_stock_men, list(response.context['men_perfumes']))
-        # زنانه موجود
+
+        # Available women's perfume.
         self.assertIn(self.perfume_in_stock_women, list(response.context['women_perfumes']))
-        # تخفیف‌دار موجود
+
+        # Available discounted perfume.
         self.assertIn(self.perfume_in_stock_women, list(response.context['discounted_perfumes']))
 
     def test_out_of_stock_perfumes_not_rendered_in_html(self):
@@ -348,15 +349,15 @@ class FAQViewAndSecurityTests(TestCase):
             order=2,
         )
 
-        # سؤالات برای دسته اول با ترتیب معکوس زمان ساخت
+        # Questions for the first category in reverse creation order.
         FAQ.objects.create(category=cat_first, question='سؤال ۱-۲', answer='پاسخ ۱-۲', is_active=True, order=20)
         FAQ.objects.create(category=cat_first, question='سؤال ۱-۱', answer='پاسخ ۱-۱', is_active=True, order=10)
         FAQ.objects.create(category=cat_first, question='سؤال غیرفعال ۱', answer='نباید دیده شود', is_active=False, order=1)
 
-        # سؤال برای دسته دوم
+        # Question for the second category.
         FAQ.objects.create(category=cat_second, question='سؤال ۲-۱', answer='پاسخ ۲-۱', is_active=True, order=1)
 
-        # سؤال فعال در دسته غیرفعال و سؤال غیرفعال در دسته فعال بدون سؤال فعال
+        # An active question in an inactive category and an inactive question in an otherwise empty category.
         FAQ.objects.create(category=cat_inactive, question='سؤال در دسته غیرفعال', answer='مخفی', is_active=True, order=1)
         FAQ.objects.create(category=cat_no_active_faq, question='سؤال غیرفعال تنها', answer='مخفی', is_active=False, order=1)
 
@@ -364,34 +365,35 @@ class FAQViewAndSecurityTests(TestCase):
         self.assertEqual(response.status_code, 200)
         content = response.content.decode('utf-8')
 
-        # دسته‌بندی‌های غیرفعال و بدون سؤال فعال نمایش داده نشوند
+        # Hide inactive categories and categories without active questions.
         self.assertNotIn('دسته غیرفعال', content)
         self.assertNotIn('سؤال در دسته غیرفعال', content)
         self.assertNotIn('دسته بدون سؤال فعال', content)
         self.assertNotIn('سؤال غیرفعال تنها', content)
         self.assertNotIn('سؤال غیرفعال ۱', content)
 
-        # فقط دسته‌های فعال دارای سؤال فعال به ترتیب order نمایش داده شوند
+        # Show active categories with active questions in their specified order.
         categories_ctx = list(response.context['categories'])
         self.assertEqual(categories_ctx, [cat_first, cat_second])
         self.assertEqual(categories_ctx[0].active_faq_count, 2)
         self.assertEqual(categories_ctx[1].active_faq_count, 1)
 
-        # ترتیب نمایش دسته‌ها و سؤالات در HTML خروجی
+        # Check category and question order in the rendered HTML.
         self.assertLess(content.index('دسته اول نمایشی'), content.index('دسته دوم نمایشی'))
         self.assertLess(content.index('سؤال ۱-۱'), content.index('سؤال ۱-۲'))
         self.assertIn('۲ پرسش', content)
         self.assertIn('۱ پرسش', content)
 
-        # بررسی JSON-LD سئو
+        # Check SEO JSON-LD.
         self.assertIn('application/ld+json', content)
         self.assertIn('"@type": "FAQPage"', content)
 
     def test_query_count_scales_with_zero_n_plus_one(self):
-        # پیش‌گرم کردن رکورد Singleton تنظیمات سایت تا کوئری ایجاد اولیه در مقایسه لحاظ نشود
+
+        # Warm the site settings singleton so its creation query is excluded from the comparison.
         SiteSettings.get_settings()
 
-        # دو دسته و ۴ سؤال
+        # Two categories and four questions.
         for c_idx in range(2):
             cat = FAQCategory.objects.create(title=f'دسته {c_idx}', is_active=True, order=c_idx)
             for f_idx in range(2):
@@ -401,7 +403,7 @@ class FAQViewAndSecurityTests(TestCase):
             res_small = self.client.get(self.faq_url)
             self.assertEqual(res_small.status_code, 200)
 
-        # افزایش به ۷ دسته و ۳۵ سؤال
+        # Increase to seven categories and 35 questions.
         for c_idx in range(2, 7):
             cat = FAQCategory.objects.create(title=f'دسته {c_idx}', is_active=True, order=c_idx)
             for f_idx in range(6):
@@ -431,7 +433,7 @@ class FAQViewAndSecurityTests(TestCase):
             order=1,
         )
 
-        # تست پاسخ ساده چندخطی بدون HTML
+        # Test a multiline plain text answer without HTML.
         FAQ.objects.create(
             category=cat,
             question='سؤال متن ساده چندخطی',
@@ -444,7 +446,6 @@ class FAQViewAndSecurityTests(TestCase):
         self.assertEqual(response.status_code, 200)
         content = response.content.decode('utf-8')
 
-        # جلوگیری کامل از XSS در HTML و JSON-LD
         self.assertNotIn('<script>alert', content)
         self.assertNotIn('onerror=', content)
         self.assertNotIn('onclick=', content)
@@ -454,11 +455,11 @@ class FAQViewAndSecurityTests(TestCase):
         self.assertIn('href="https://rayhaperfume.ir/products/"', content)
         self.assertIn('rel="noopener noreferrer"', content)
 
-        # قالب‌بندی چندخطی و لیست در متن ساده
+        # Format multiple lines and lists in plain text.
         self.assertIn('<p>خط نخست<br>خط دوم</p>', content)
         self.assertIn('<ul><li>نکته اول</li><li>نکته دوم</li></ul>', content)
 
-        # بررسی ساختار سالم JSON-LD
+        # Check that the JSON-LD structure remains valid.
         schema_marker = '<script type="application/ld+json">'
         start = content.index(schema_marker) + len(schema_marker)
         end = content.index('</script>', start)
@@ -482,7 +483,8 @@ class FAQAdminWorkflowTests(TestCase):
         self.public_client = Client()
 
     def test_full_admin_crud_move_filter_search_and_live_site_reflection(self):
-        # ۱. افزودن دو دسته‌بندی جدید از طریق Django Admin (با اسلاگ خالی و عنوان فارسی)
+
+        # 1. Add two categories in Django Admin with blank slugs and Persian titles.
         res_cat1 = self.client.post(
             reverse('admin:core_faqcategory_add'),
             data={
@@ -520,7 +522,7 @@ class FAQAdminWorkflowTests(TestCase):
         cat_shipping = FAQCategory.objects.get(title='ارسال و بسته‌بندی')
         cat_auth = FAQCategory.objects.get(title='اصالت و گارانتی')
 
-        # ۲. افزودن سؤال و پاسخ جدید از طریق Django Admin
+        # 2. Add a question and answer in Django Admin.
         res_faq1 = self.client.post(
             reverse('admin:core_faq_add'),
             data={
@@ -534,15 +536,16 @@ class FAQAdminWorkflowTests(TestCase):
         self.assertEqual(res_faq1.status_code, 302)
         faq1 = FAQ.objects.get(question='زمان تحویل سفارش چقدر است؟')
 
-        # بررسی نمایش فوری در صفحه FAQ سایت بدون هیچ تغییر کد
+        # Check that the FAQ page reflects changes immediately.
         site_res = self.public_client.get(reverse('core:faq'))
         self.assertContains(site_res, 'ارسال و بسته‌بندی')
         self.assertContains(site_res, 'زمان تحویل سفارش چقدر است؟')
         self.assertContains(site_res, 'سفارش‌ها در تهران ۱ تا ۲ روز کاری ارسال می‌شوند.')
-        # دسته دوم هنوز سؤالی ندارد پس نباید نمایش داده شود
+
+        # The second category has no questions and should remain hidden.
         self.assertNotContains(site_res, 'اصالت و گارانتی')
 
-        # ۳. تست جستجو و فیلتر در Django Admin
+        # 3. Test search and filtering in Django Admin.
         search_res = self.client.get(reverse('admin:core_faq_changelist'), {'q': 'تهران'})
         self.assertEqual(search_res.status_code, 200)
         self.assertContains(search_res, 'زمان تحویل سفارش چقدر است؟')
@@ -554,7 +557,7 @@ class FAQAdminWorkflowTests(TestCase):
         self.assertEqual(filter_res.status_code, 200)
         self.assertContains(filter_res, 'زمان تحویل سفارش چقدر است؟')
 
-        # تست autocomplete دسته‌بندی در ادمین
+        # Test category autocomplete in the admin.
         auto_res = self.client.get(
             reverse('admin:autocomplete'),
             {'app_label': 'core', 'model_name': 'faq', 'field_name': 'category', 'term': 'اصالت'},
@@ -563,7 +566,7 @@ class FAQAdminWorkflowTests(TestCase):
         auto_texts = [item['text'] for item in auto_res.json()['results']]
         self.assertIn('اصالت و گارانتی', auto_texts)
 
-        # ۴. انتقال سؤال به دسته‌بندی دیگر از طریق ویرایش در Django Admin
+        # 4. Move the question to another category in Django Admin.
         res_move = self.client.post(
             reverse('admin:core_faq_change', args=[faq1.pk]),
             data={
@@ -581,7 +584,7 @@ class FAQAdminWorkflowTests(TestCase):
         self.assertContains(site_after_move, 'پاسخ به‌روزرسانی‌شده پس از انتقال دسته‌بندی.')
         self.assertNotContains(site_after_move, 'ارسال و بسته‌بندی')
 
-        # ۵. غیرفعال کردن سؤال و بررسی حذف فوری از صفحه سایت
+        # 5. Deactivate the question and check that it disappears from the site.
         res_deactivate = self.client.post(
             reverse('admin:core_faq_change', args=[faq1.pk]),
             data={
@@ -597,7 +600,7 @@ class FAQAdminWorkflowTests(TestCase):
         self.assertNotContains(site_after_deactivate, 'زمان تحویل سفارش چقدر است؟')
         self.assertNotContains(site_after_deactivate, 'اصالت و گارانتی')
 
-        # ۶. حذف سؤال و دسته‌بندی از طریق Django Admin
+        # 6. Delete the question and category through Django Admin.
         res_del_faq = self.client.post(
             reverse('admin:core_faq_delete', args=[faq1.pk]),
             data={'post': 'yes'},
@@ -611,6 +614,4 @@ class FAQAdminWorkflowTests(TestCase):
         )
         self.assertEqual(res_del_cat.status_code, 302)
         self.assertFalse(FAQCategory.objects.filter(pk=cat_shipping.pk).exists())
-
-
 

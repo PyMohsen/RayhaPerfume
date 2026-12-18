@@ -19,7 +19,6 @@ from .forms import (
 from .models import CustomUser, OTPCode, UserAddress
 from apps.orders.eitaayar import notify_admin_new_user
 
-
 def _safe_next_url(request, candidate):
     """Return a same-host redirect target or None for external/malformed values."""
     if not candidate or not isinstance(candidate, str):
@@ -50,7 +49,6 @@ def login_view(request):
         if form.is_valid():
             phone_number = form.cleaned_data['phone_number']
 
-            # بررسی محدودیت ارسال OTP (حداقل ۶۰ ثانیه فاصله)
             recent_otp = OTPCode.objects.filter(
                 phone_number=phone_number,
                 is_used=False,
@@ -61,13 +59,10 @@ def login_view(request):
                 messages.warning(request, 'لطفاً ۶۰ ثانیه صبر کنید و دوباره تلاش کنید.')
                 return render(request, 'accounts/login.html', {'form': form})
 
-            # ایجاد و ارسال OTP
             OTPCode.create_otp(phone_number)
 
-            # ذخیره شماره در session
             request.session['otp_phone'] = phone_number
 
-            # ذخیره آدرس بعدی در session (فقط مقصدهای امن و هم‌دامنه)
             next_param = request.GET.get('next')
             if next_param is not None:
                 next_url = _safe_next_url(request, next_param)
@@ -81,12 +76,12 @@ def login_view(request):
             return redirect('accounts:verify_otp')
     else:
         form = PhoneLoginForm()
-        # در درخواست GET، اگر پارامتر next وجود داشت، در session ذخیره می‌کنیم
+
         next_url = _safe_next_url(request, request.GET.get('next'))
         if next_url:
             request.session['next'] = next_url
         else:
-            # اگر پارامتر next وجود نداشت یا نامعتبر بود، next قبلی را پاک می‌کنیم
+
             request.session.pop('next', None)
 
     return render(request, 'accounts/login.html', {'form': form})
@@ -104,7 +99,6 @@ def verify_otp_view(request):
         if form.is_valid():
             code = form.cleaned_data['code']
 
-            # بررسی کد OTP
             otp = OTPCode.objects.filter(
                 phone_number=phone_number,
                 code=code,
@@ -112,34 +106,33 @@ def verify_otp_view(request):
             ).first()
 
             if otp and otp.is_valid:
-                # علامت‌گذاری کد به عنوان استفاده شده
+
                 otp.is_used = True
                 otp.save()
 
-                # بررسی وجود کاربر
                 user, created = CustomUser.objects.get_or_create(
                     phone_number=phone_number
                 )
                 if created:
                     notify_admin_new_user(user.id)
 
-                # ورود کاربر
                 backend = PhoneBackend()
                 user = backend.authenticate(request, phone_number=phone_number)
                 if user:
                     login(request, user, backend='apps.accounts.backends.PhoneBackend')
 
-                    # پاک کردن session
                     if 'otp_phone' in request.session:
                         del request.session['otp_phone']
 
                     if created or not user.full_name:
-                        # کاربر جدید - تکمیل پروفایل
+
+                        # Send new users to complete their profile.
                         messages.success(request, 'خوش آمدید! لطفاً اطلاعات خود را تکمیل کنید.')
                         return redirect('accounts:complete_profile')
                     else:
                         messages.success(request, f'خوش آمدید {user.full_name}!')
-                        # بازگشت به صفحه قبلی یا صفحه اصلی
+
+                        # Return to the previous page or the home page.
                         next_url = _safe_next_url(request, request.session.pop('next', None))
                         return redirect(next_url or 'core:home')
             else:
@@ -163,7 +156,6 @@ def resend_otp_view(request):
     if not phone_number:
         return redirect('accounts:login')
 
-    # بررسی محدودیت زمانی
     recent_otp = OTPCode.objects.filter(
         phone_number=phone_number,
         is_used=False,

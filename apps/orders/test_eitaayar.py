@@ -11,7 +11,6 @@ from io import StringIO
 
 from apps.orders.eitaayar import (
     EitaayarService,
-    format_datetime_jalali,
     notify_admin_new_order,
     notify_admin_return_requested,
     notify_admin_return_cancelled,
@@ -29,7 +28,6 @@ from apps.products.models import Perfume, PerfumeVariant, Review
 from apps.core.models import ContactMessage
 
 User = get_user_model()
-
 
 class EitaayarServiceTests(TestCase):
     """تست‌های متدها و رفتارهای پایه سرویس ایتایار"""
@@ -73,7 +71,7 @@ class EitaayarServiceTests(TestCase):
         self.assertTrue(res['ok'])
         self.assertEqual(res['result']['message_id'], 12345)
 
-        # بررسی فراخوانی درست آدرس و پارامترها مطابق مستندات
+        # Check the request URL and parameters against the documentation.
         mock_post.assert_called_once()
         called_url = mock_post.call_args[0][0]
         self.assertEqual(called_url, 'https://eitaayar.ir/api/my_secret_token/sendMessage')

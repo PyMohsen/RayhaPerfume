@@ -6,12 +6,10 @@ from django import forms
 
 from .models import CustomUser, UserAddress
 
-
 with (Path(__file__).parent / 'data' / 'iran_provinces_cities.json').open(
     encoding='utf-8'
 ) as cities_file:
     IRAN_PROVINCES_CITIES = json.load(cities_file)
-
 
 class PhoneLoginForm(forms.Form):
     """فرم ورود با شماره موبایل"""
@@ -101,13 +99,13 @@ class ProfileUpdateForm(forms.ModelForm):
     def clean_avatar(self):
         avatar = self.cleaned_data.get('avatar')
         if avatar:
-            # محدودیت سایز فایل (حداکثر ۲ مگابایت)
+
             max_size = 2 * 1024 * 1024  # 2MB
             if hasattr(avatar, 'size') and avatar.size > max_size:
                 raise forms.ValidationError(
                     'حجم تصویر نباید بیشتر از ۲ مگابایت باشد.'
                 )
-            # محدودیت نوع فایل
+
             allowed_types = ['image/jpeg', 'image/png', 'image/webp']
             if hasattr(avatar, 'content_type') and avatar.content_type not in allowed_types:
                 raise forms.ValidationError(

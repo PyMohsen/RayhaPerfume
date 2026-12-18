@@ -42,7 +42,6 @@ from .models import (
 )
 from .services import render_article_content
 
-
 def _published_filter_q(prefix='articles__'):
     now = timezone.now()
     return (
@@ -520,7 +519,7 @@ def _get_related_articles(article, limit=4):
 def _build_article_detail_context(request, article, *, is_preview=False):
     rendered = render_article_content(article.content)
 
-    # ادغام عطرهای داخل متن و عطرهای مرتبط انتخابی بدون تکرار
+    # Combine embedded and selected related perfumes without duplicates.
     article_perfumes = list(rendered['embedded_perfumes'])
     seen_perfume_ids = {p.pk for p in article_perfumes}
     for rel_p in article.related_perfumes.filter(is_active=True).prefetch_related('variants', 'images'):
@@ -633,7 +632,7 @@ def article_detail_view(request, slug):
         slug=slug,
     )
 
-    # شمارش واقعی بازدید با جلوگیری از افزایش کاذب در رفرش مکرر همان نشست
+    # Count views once per session to avoid repeated refreshes inflating the count.
     viewed = list(request.session.get('viewed_magazine_articles', []))
     if article.pk not in viewed:
         Article.objects.filter(pk=article.pk).update(views_count=F('views_count') + 1)
@@ -770,11 +769,11 @@ def bookmarked_articles_view(request):
         'bookmarks': bookmarks,
     })
 
-
-# ==============================================================================
-# اندپوینت‌های اختصاصی پنل مدیریت (فقط کاربران Staff)
 # ==============================================================================
 
+# ==============================================================================
+
+# Management endpoints for staff users only.
 def _serialize_perfume_for_editor(perfume):
     primary_img = perfume.primary_image
     variant = perfume.display_variant or perfume.variant_50

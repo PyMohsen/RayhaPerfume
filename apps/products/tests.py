@@ -2,7 +2,6 @@ from django.test import TestCase, Client
 from django.urls import reverse
 from apps.products.models import Perfume, Gender, PerfumeVariant, PerfumeImage
 
-
 class PerfumeSeoTests(TestCase):
     def setUp(self):
         self.client = Client()
@@ -71,7 +70,7 @@ class ProductListStockOrderingTests(TestCase):
         self.client = Client()
         self.gender = Gender.objects.create(name='مردانه', slug='مردانه')
 
-        # محصول ۱: موجود، قیمت گران، بازدید کم
+        # Product 1: in stock, high price, low view count.
         self.p_in_stock_expensive = Perfume.objects.create(
             name='عطر موجود گران',
             name_en='In Stock Expensive',
@@ -89,7 +88,7 @@ class ProductListStockOrderingTests(TestCase):
             sku='SKU-EXP-50',
         )
 
-        # محصول ۲: موجود، قیمت متوسط، بازدید زیاد
+        # Product 2: in stock, medium price, high view count.
         self.p_in_stock_cheap = Perfume.objects.create(
             name='عطر موجود ارزان',
             name_en='In Stock Cheap',
@@ -107,7 +106,7 @@ class ProductListStockOrderingTests(TestCase):
             sku='SKU-CHP-50',
         )
 
-        # محصول ۳: ناموجود، قیمت بسیار ارزان، بازدید بسیار زیاد
+        # Product 3: out of stock, lowest price, highest view count.
         self.p_out_of_stock = Perfume.objects.create(
             name='عطر ناموجود خیلی ارزان',
             name_en='Out Of Stock Super Cheap',
@@ -120,8 +119,8 @@ class ProductListStockOrderingTests(TestCase):
         PerfumeVariant.objects.create(
             perfume=self.p_out_of_stock,
             size=50,
-            price=500000,  # ارزان‌ترین قیمت کل محصولات
-            stock=0,       # ناموجود
+            price=500000,  # Lowest price of all products.
+            stock=0,  # Out of stock.
             sku='SKU-OOS-50',
         )
 
@@ -182,7 +181,8 @@ class ProductPaginationTests(TestCase):
     def setUp(self):
         self.client = Client()
         self.gender = Gender.objects.create(name='یونیسکس', slug='unisex')
-        # ایجاد ۲۸ عطر تستی
+
+        # Create 28 test perfumes.
         self.perfumes = []
         for i in range(1, 29):
             p = Perfume.objects.create(
@@ -212,11 +212,14 @@ class ProductPaginationTests(TestCase):
         self.assertEqual(response.context['paginator'].num_pages, 3)
 
         content = response.content.decode('utf-8')
-        # بررسی نمایش کل تعداد در هدر
+
+        # Check the total count in the header.
         self.assertIn('۲۸ عطر یافت شد', content)
-        # بررسی وضعیت ناوبری: دکمه قبلی باید غیرفعال باشد
+
+        # Check navigation on the first page. The previous button should be disabled.
         self.assertIn('pagination-btn-prev is-disabled', content)
-        # دکمه بعدی باید فعال باشد
+
+        # The next button should be enabled.
         self.assertIn('pagination-btn-next', content)
         self.assertNotIn('pagination-btn-next is-disabled', content)
 
@@ -229,7 +232,8 @@ class ProductPaginationTests(TestCase):
         self.assertEqual(response.context['page_obj'].number, 2)
 
         content = response.content.decode('utf-8')
-        # هم دکمه قبلی و هم بعدی باید فعال باشند
+
+        # Both previous and next buttons should be enabled.
         self.assertNotIn('pagination-btn-prev is-disabled', content)
         self.assertNotIn('pagination-btn-next is-disabled', content)
 
@@ -241,9 +245,11 @@ class ProductPaginationTests(TestCase):
         self.assertEqual(response.context['page_obj'].number, 3)
 
         content = response.content.decode('utf-8')
-        # دکمه بعدی باید غیرفعال باشد
+
+        # The next button should be disabled.
         self.assertIn('pagination-btn-next is-disabled', content)
-        # دکمه قبلی باید فعال باشد
+
+        # The previous button should be enabled.
         self.assertNotIn('pagination-btn-prev is-disabled', content)
 
     def test_invalid_page_number_falls_back_to_page_1(self):
@@ -340,12 +346,12 @@ class ProductCardSecondaryImageTests(TestCase):
             order=5,
         )
 
-        # بدون prefetch
+        # Without prefetching.
         self.assertEqual(self.perfume.primary_image, img_primary)
         self.assertEqual(self.perfume.secondary_image, img_second)
         self.assertNotEqual(self.perfume.secondary_image, img_third)
 
-        # با prefetch (بدون کوئری اضافی)
+        # With prefetching and no extra query.
         prefetched = Perfume.objects.prefetch_related('images').get(pk=self.perfume.pk)
         with self.assertNumQueries(0):
             self.assertEqual(prefetched.primary_image, img_primary)
@@ -425,7 +431,8 @@ class PerfumeSpecsVolumeTests(TestCase):
         )
 
     def test_volume_when_50ml_in_stock(self):
-        # هر دو واریانت ۵۰ و ۱۰۰ موجود هستند؛ باید ۵۰ میلی لیتر برگردد
+
+        # Both 50 ml and 100 ml are available. Return 50 ml.
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=5, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=10, sku='CHANEL-100')
 
@@ -433,31 +440,36 @@ class PerfumeSpecsVolumeTests(TestCase):
         self.assertEqual(self.perfume.volume_display, '50 میلی لیتر')
 
     def test_volume_when_50ml_out_of_stock_and_100ml_in_stock(self):
-        # ۵۰ ناموجود و ۱۰۰ موجود است؛ باید ۱۰۰ میلی لیتر برگردد
+
+        # 50 ml is unavailable and 100 ml is available. Return 100 ml.
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=0, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=5, sku='CHANEL-100')
 
         self.assertEqual(self.perfume.specs_volume, '100 میلی لیتر')
 
     def test_volume_when_only_100ml_exists_and_in_stock(self):
-        # فقط ۱۰۰ موجود است
+
+        # Only 100 ml is available.
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=5, sku='CHANEL-100')
 
         self.assertEqual(self.perfume.specs_volume, '100 میلی لیتر')
 
     def test_volume_when_all_variants_out_of_stock(self):
-        # هر دو واریانت ناموجود هستند؛ باید ناموجود برگردد
+
+        # Both variants are unavailable. Return unavailable.
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=0, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=0, sku='CHANEL-100')
 
         self.assertEqual(self.perfume.specs_volume, 'ناموجود')
 
     def test_volume_when_no_variants_exist(self):
-        # هیچ واریانتی وجود ندارد
+
+        # There are no variants.
         self.assertEqual(self.perfume.specs_volume, 'ناموجود')
 
     def test_specs_volume_rendered_in_product_detail_page(self):
-        # تست نمایش در جدول مشخصات صفحه جزئیات محصول
+
+        # Check the volume in the product detail specifications.
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=3, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=5, sku='CHANEL-100')
 
@@ -516,7 +528,4 @@ class ProductDetailInstallmentCardsTests(TestCase):
         self.assertIn('id="installment-cards" style="display: none;"', content)
         self.assertIn('id="torob-installment-card" aria-label="خرید اقساطی با ترب‌پی" style="display: none;"', content)
         self.assertIn('id="snapppay-installment-card"', content)
-
-
-
 

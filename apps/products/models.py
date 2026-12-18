@@ -5,7 +5,6 @@ from django.urls import reverse
 from django.utils.text import slugify
 from django_ckeditor_5.fields import CKEditor5Field
 
-
 class Gender(models.Model):
     """دسته‌بندی جنسیتی عطر: مردانه، زنانه، مشترک"""
     name = models.CharField(max_length=50, verbose_name='نام')
@@ -265,7 +264,7 @@ class Perfume(models.Model):
         verbose_name='توضیح کوتاه'
     )
 
-    # دسته‌بندی‌ها
+    # Categories.
     gender = models.ForeignKey(
         Gender,
         on_delete=models.SET_NULL,
@@ -306,7 +305,7 @@ class Perfume(models.Model):
         verbose_name='رایحه‌ها'
     )
 
-    # مشخصات فنی
+    # Technical specifications.
     longevity = models.CharField(
         max_length=20,
         choices=Longevity.choices,
@@ -320,7 +319,7 @@ class Perfume(models.Model):
         verbose_name='پراکندگی'
     )
 
-    # درصد جنسیت
+    # Gender percentages.
     gender_male_percent = models.PositiveIntegerField(
         default=50,
         verbose_name='درصد مردانه',
@@ -332,7 +331,7 @@ class Perfume(models.Model):
         help_text='درصد مناسب بودن برای خانم‌ها'
     )
 
-    # نوت‌ها
+    # Fragrance notes.
     notes = models.ManyToManyField(
         Note,
         through='PerfumeNote',
@@ -340,7 +339,7 @@ class Perfume(models.Model):
         verbose_name='نوت‌ها'
     )
 
-    # وضعیت
+    # Status.
     is_active = models.BooleanField(default=True, verbose_name='فعال')
     is_featured = models.BooleanField(default=False, verbose_name='محصول ویژه')
     views_count = models.PositiveIntegerField(default=0, verbose_name='تعداد بازدید')
@@ -691,7 +690,8 @@ class PerfumeImage(models.Model):
         return f'{self.perfume.name} - تصویر {self.order}'
 
     def save(self, *args, **kwargs):
-        # اگر تصویر اصلی تنظیم شده، بقیه را غیرفعال کن
+
+        # Deactivate other primary images when one is selected.
         if self.is_primary:
             PerfumeImage.objects.filter(
                 perfume=self.perfume,

@@ -3,7 +3,6 @@ from django import forms
 from django.core.exceptions import ValidationError
 from PIL import Image
 
-
 class OrderReturnForm(forms.Form):
     """
     فرم ثبت علت مرجوعی سفارش همراه با آپلود امن تصویر.
@@ -49,35 +48,30 @@ class OrderReturnForm(forms.Form):
         if not image:
             return None
 
-        # ۱. بررسی محدودیت حجم فایل
+        # Validate the image's size, extension, MIME type, and decoded content.
         if hasattr(image, 'size') and image.size > self.MAX_FILE_SIZE:
             raise ValidationError('حجم تصویر نباید بیشتر از ۵ مگابایت باشد.')
 
-        # ۲. بررسی پسوند نام فایل
         filename = getattr(image, 'name', '')
         ext = os.path.splitext(filename)[1].lower()
         if ext not in self.ALLOWED_EXTENSIONS:
             raise ValidationError('فرمت فایل مجاز نیست. لطفاً یکی از فرمت‌های JPG، PNG یا WEBP را انتخاب کنید.')
 
-        # ۳. بررسی نوع محتوا (MIME type)
         content_type = getattr(image, 'content_type', '').lower()
         if content_type and content_type not in self.ALLOWED_CONTENT_TYPES:
             raise ValidationError('نوع محتوای فایل معتبر نیست. تنها فایل‌های تصویری مجاز هستند.')
 
-        # ۴. بررسی عمقی تصویر با Pillow
         try:
-            # استریم را در وضعیت شروع قرار می‌دهیم
+
             if hasattr(image, 'seek'):
                 image.seek(0)
 
             img = Image.open(image)
             img.verify()
 
-            # بررسی فرمت شناسایی‌شده توسط Pillow
             if img.format not in self.ALLOWED_PIL_FORMATS:
                 raise ValidationError('فرمت محتوای تصویر معتبر نیست.')
 
-            # بازگشایی مجدد برای استخراج ابعاد و جلوگیری از Decompression Bomb
             if hasattr(image, 'seek'):
                 image.seek(0)
             img_detail = Image.open(image)
@@ -85,7 +79,6 @@ class OrderReturnForm(forms.Form):
             if width > self.MAX_DIMENSION or height > self.MAX_DIMENSION:
                 raise ValidationError('ابعاد تصویر بیش از حد مجاز است.')
 
-            # بازگرداندن اشاره‌گر فایل برای فرآیند ذخیره‌سازی بعدی
             if hasattr(image, 'seek'):
                 image.seek(0)
         except ValidationError:
@@ -136,7 +129,8 @@ class DirectPaymentForm(forms.Form):
         if isinstance(amount_raw, int):
             amount = amount_raw
         else:
-            # تبدیل ارقام فارسی و عربی به انگلیسی و حذف کاراکترهای جداکننده
+
+            # Convert Persian and Arabic digits to English and remove separators.
             persian_arabic = str.maketrans('۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', '01234567890123456789')
             cleaned_str = str(amount_raw).translate(persian_arabic).replace(',', '').replace('،', '').replace(' ', '').strip()
             try:
@@ -149,5 +143,4 @@ class DirectPaymentForm(forms.Form):
         if amount > 500_000_000:
             raise ValidationError('مبلغ وارد شده بیشتر از سقف مجاز روزانه درگاه (۵۰ میلیون تومان) است.')
         return amount
-
 

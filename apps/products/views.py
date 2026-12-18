@@ -2,7 +2,7 @@ from urllib.parse import unquote
 from django.core.paginator import Paginator
 from django.http import JsonResponse
 from django.db.models import (
-    Q, Min, Max, Count, Exists, OuterRef,
+    Q, Count, Exists, OuterRef, Prefetch,
     Subquery, F, ExpressionWrapper, IntegerField, Case, When, Value,
 )
 from django.db.models.functions import Coalesce
@@ -16,14 +16,12 @@ from .models import (
     ScentFamily, PerfumeVariant, Wishlist,
     Review, ReviewLike,
 )
-from apps.orders.models import Order, OrderItem
+from apps.orders.models import Order
 from apps.orders.eitaayar import notify_admin_new_review
 
-
 # ==========================================
-# نرمال‌سازی متن فارسی برای جستجوی هوشمند
+# Normalize Persian text for search.
 # ==========================================
-
 def normalize_persian(text):
     """نرمال‌سازی کاراکترهای مشابه فارسی/عربی به فرم یکسان"""
     replacements = {
@@ -35,7 +33,7 @@ def normalize_persian(text):
         'ة': 'ه',
         'ؤ': 'و',
         'ئ': 'ی',
-        '\u200c': '',  # نیم‌فاصله
+        '\u200c': '',  # Zero-width non-joiner.
     }
     for old, new in replacements.items():
         text = text.replace(old, new)
@@ -46,15 +44,15 @@ def get_search_variants(query):
     """تولید نسخه‌های مختلف عبارت جستجو برای تطبیق هوشمند"""
     variants = {query}
 
-    # نرمال‌سازی: آ→ا
+    # Normalize alef with madda to alef.
     normalized = normalize_persian(query)
     variants.add(normalized)
 
-    # معکوس: ا→آ
+    # Also try the reverse replacement.
     expanded = normalized.replace('ا', 'آ')
     variants.add(expanded)
 
-    # حذف نسخه‌های خالی
+    # Remove empty variants.
     variants.discard('')
     return variants
 
@@ -89,14 +87,14 @@ def product_list_view(request):
         'gender', 'nature'
     ).prefetch_related('variants', 'images', 'seasons', 'tastes', 'scent_families')
 
-    # دسته‌بندی‌ها برای سایدبار
+    # Sidebar categories.
     genders = Gender.objects.all()
     natures = Nature.objects.all()
     tastes = Taste.objects.all()
     seasons = Season.objects.all()
     scent_families = ScentFamily.objects.all()
 
-    # فیلترها
+    # Filters.
     selected_genders = get_filter_list(request, 'gender')
     selected_natures = get_filter_list(request, 'nature')
     selected_tastes = get_filter_list(request, 'taste')
@@ -133,7 +131,7 @@ def product_list_view(request):
     if only_discount:
         perfumes = perfumes.filter(variants__discount_percent__gt=0)
 
-    # تشخیص موجود بودن (کالاهای دارای حداقل یک واریانت با موجودی بیشتر از صفر)
+    # Check whether any variant has stock above zero.
     has_stock = PerfumeVariant.objects.filter(
         perfume=OuterRef('pk'),
         stock__gt=0,
@@ -146,7 +144,7 @@ def product_list_view(request):
         )
     )
 
-    # مرتب‌سازی (کالاهای موجود همیشه ابتدا و کالاهای ناموجود همیشه در انتها)
+    # Place available products before unavailable products.
     if sort in ('price_low', 'price_high'):
         effective_price = Case(
             When(
@@ -187,24 +185,23 @@ def product_list_view(request):
         perfumes = perfumes.order_by('-is_in_stock', '-created_at')
 
     perfumes = perfumes.distinct()
+    # Count filtered results before pagination.
 
-    # تعداد کل نتایج فیلتر شده قبل از صفحه‌بندی
-    total_count = perfumes.count()
-
-    # صفحه‌بندی محصولات (۱۲ محصول در هر صفحه - متناسب با گرید ۴، ۳ و ۲ ستونه)
+    # Show 12 products per page.
     per_page = 12
     paginator = Paginator(perfumes, per_page)
+    total_count = paginator.count
     page_number = request.GET.get('page', 1)
     page_obj = paginator.get_page(page_number)
 
-    # بازه شماره صفحات هوشمند (Smart Ellipsis)
+    # Build the page number range with ellipses.
     elided_page_range = paginator.get_elided_page_range(
         number=page_obj.number,
         on_each_side=1,
         on_ends=1,
     )
 
-    # چیپ‌های فیلترهای فعال برای نمایش به کاربر
+    # Build labels for the active filters.
     active_chips = []
     for g in genders:
         if g.slug in selected_genders:
@@ -268,55 +265,76 @@ def product_detail_view(request, slug):
         is_active=True,
     )
 
-    # افزایش تعداد بازدید
+    # Increment the view count.
     perfume.increment_views()
 
-    # محصولات مرتبط
+    # Related products.
     related_perfumes = Perfume.objects.filter(
         is_active=True,
         gender=perfume.gender
     ).exclude(pk=perfume.pk).prefetch_related('variants', 'images')[:4]
 
-    # بررسی علاقه‌مندی
+    # Check whether the product is wishlisted.
     is_wishlisted = False
     if request.user.is_authenticated:
         is_wishlisted = Wishlist.objects.filter(
             user=request.user, perfume=perfume
         ).exists()
 
-    # ---- نظرات ----
+    approved_replies = Review.objects.filter(
+        is_approved=True,
+    ).select_related('user').annotate(
+        total_likes=Count('likes'),
+    )
+
+    # Reviews.
     reviews_qs = Review.objects.filter(
         perfume=perfume,
         parent__isnull=True,
         is_approved=True,
     ).select_related('user').prefetch_related(
-        'replies__user', 'replies__likes', 'likes',
+        Prefetch('replies', queryset=approved_replies),
     ).annotate(
         total_likes=Count('likes'),
     ).order_by('-created_at')
+    # Check the current user's likes and purchase history.
 
-    # بررسی لایک‌های کاربر فعلی و خریدار بودن
-    buyer_user_ids = set()
+    reviews_page = Paginator(reviews_qs, 10).get_page(
+        request.GET.get('reviews_page', 1)
+    )
+    reviews = list(reviews_page.object_list)
+    review_ids = set()
+    review_author_ids = set()
+    for review in reviews:
+        review_ids.add(review.pk)
+        review_author_ids.add(review.user_id)
+        for reply in review.replies.all():
+            review_ids.add(reply.pk)
+            review_author_ids.add(reply.user_id)
+
     user_liked_reviews = set()
-    if request.user.is_authenticated:
-        # لایک‌های کاربر
+    if request.user.is_authenticated and review_ids:
+        # The current user's review likes.
         user_liked_reviews = set(
             ReviewLike.objects.filter(
                 user=request.user,
-                review__perfume=perfume,
+                review_id__in=review_ids,
             ).values_list('review_id', flat=True)
         )
 
-    # شناسایی خریداران این محصول
+    buyer_user_ids = set()
+    # Identify purchasers of this product.
     paid_statuses = ['processing', 'shipped', 'delivered']
-    buyer_user_ids = set(
-        Order.objects.filter(
-            status__in=paid_statuses,
-            items__variant__perfume=perfume,
-        ).values_list('user_id', flat=True)
-    )
+    if review_author_ids:
+        buyer_user_ids = set(
+            Order.objects.filter(
+                status__in=paid_statuses,
+                user_id__in=review_author_ids,
+                items__variant__perfume=perfume,
+            ).values_list('user_id', flat=True).distinct()
+        )
 
-    # تعداد کل نظرات تأیید شده
+    # Count all approved reviews.
     reviews_count = Review.objects.filter(
         perfume=perfume, is_approved=True,
     ).count()
@@ -325,7 +343,7 @@ def product_detail_view(request, slug):
         'perfume': perfume,
         'related_perfumes': related_perfumes,
         'is_wishlisted': is_wishlisted,
-        'reviews': reviews_qs,
+        'reviews': reviews_page,
         'reviews_count': reviews_count,
         'buyer_user_ids': buyer_user_ids,
         'user_liked_reviews': user_liked_reviews,
@@ -403,11 +421,12 @@ def live_search_api(request):
 
     results = []
     for perfume in perfumes:
-        # تصویر اصلی
+
+        # Primary image.
         primary_img = perfume.primary_image
         image_url = primary_img.image.url if primary_img else ''
 
-        # واریانت نمایشی (۵۰ میل یا ۱۰۰ میل موجود)
+        # Display the available 50 ml or 100 ml variant.
         variant = perfume.display_variant or perfume.variant_50
 
         price = variant.price if variant else 0
@@ -430,7 +449,7 @@ def live_search_api(request):
             'is_available': perfume.is_available,
         })
 
-    # تعداد کل نتایج (بدون محدودیت ۸ تایی)
+    # Count all results before limiting the displayed list.
     total = Perfume.objects.filter(
         fuzzy_q,
         is_active=True,

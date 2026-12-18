@@ -8,7 +8,6 @@ from django.utils import timezone
 
 from .managers import CustomUserManager
 
-
 class CustomUser(AbstractBaseUser, PermissionsMixin):
     """
     مدل کاربر سفارشی
@@ -37,7 +36,7 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
         verbose_name='تصویر پروفایل'
     )
 
-    # اطلاعات آدرس پروفایل
+    # Profile address information.
     address = models.TextField(
         blank=True,
         verbose_name='آدرس'
@@ -153,16 +152,14 @@ class OTPCode(models.Model):
         ایجاد و ارسال کد OTP جدید
         کدهای قبلی را غیرفعال می‌کند
         """
-        # غیرفعال کردن کدهای قبلی
+
         cls.objects.filter(
             phone_number=phone_number,
             is_used=False
         ).update(is_used=True)
 
-        # ایجاد کد جدید
         otp = cls.objects.create(phone_number=phone_number)
 
-        # ارسال SMS (فعلاً console)
         cls.send_otp(phone_number, otp.code)
 
         return otp
@@ -212,7 +209,7 @@ class OTPCode(models.Model):
         try:
             response = requests.post(url, json=payload, headers=headers, timeout=10)
             response_json = response.json()
-            
+
             if response.status_code == 200 and response_json.get('status') == 1:
                 logger.info(f"کد تأیید با موفقیت به شماره {masked_phone} ارسال شد. شناسه پیام: {response_json.get('data')}")
                 return True

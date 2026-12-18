@@ -5,7 +5,6 @@ from django.urls import reverse
 from django.utils.text import slugify
 from django_ckeditor_5.fields import CKEditor5Field
 
-
 class SiteSettings(models.Model):
     """تنظیمات کلی سایت (Singleton)"""
     site_name = models.CharField(
@@ -66,7 +65,7 @@ class SiteSettings(models.Model):
         verbose_name='شرایط مرجوعی کالا'
     )
 
-    # متا تگ‌ها
+    # Meta tags.
     meta_title = models.CharField(
         max_length=200,
         blank=True,
@@ -85,7 +84,8 @@ class SiteSettings(models.Model):
         return self.site_name
 
     def save(self, *args, **kwargs):
-        # فقط یک نمونه مجاز است (Singleton)
+
+        # Allow only one instance.
         self.pk = 1
         super().save(*args, **kwargs)
 

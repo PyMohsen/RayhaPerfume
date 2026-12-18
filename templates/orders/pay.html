@@ -249,7 +249,7 @@
                 </div>
                 {% endif %}
 
-                <!-- فیلد قیمت / مبلغ -->
+                <!-- Price or amount field. -->
                 <div class="pay-form-group">
                     <label for="id_amount">مبلغ قابل پرداخت *</label>
                     <div class="pay-amount-input-wrapper">
@@ -269,7 +269,7 @@
                     {% endif %}
                     <div id="amount-words" class="pay-amount-words"></div>
 
-                    <!-- مبالغ سریع -->
+                    <!-- Quick amounts. -->
                     <div class="pay-quick-amounts">
                         <span style="font-size: 0.75rem; color: #9ca3af; align-self: center;">مبالغ پیشنهادی:</span>
                         <button type="button" class="pay-quick-chip" data-amount="50000">۵۰,۰۰۰</button>
@@ -280,11 +280,12 @@
                     </div>
                 </div>
 
-                <!-- انتخاب روش پرداخت -->
+                <!-- Payment method selection. -->
                 <div class="pay-form-group">
                     <label>روش پرداخت *</label>
                     <div class="pay-methods-grid">
-                        <!-- درگاه بانکی سپ -->
+
+                        <!-- SEP bank gateway. -->
                         <label class="pay-method-card {% if form.payment_method.value != 'torobpay' and form.payment_method.value != 'snapppay' %}active{% endif %}" id="card-method-sep">
                             <input type="radio" name="payment_method" value="sep" {% if form.payment_method.value != 'torobpay' and form.payment_method.value != 'snapppay' %}checked{% endif %}>
                             <div class="pay-method-info">
@@ -294,7 +295,7 @@
                             <img src="{% static 'images/SepLogo.png' %}" alt="درگاه سپ" class="pay-method-logo">
                         </label>
 
-                        <!-- پرداخت اقساطی و اعتباری اسنپ‌پی -->
+                        <!-- SnappPay installment and credit payment. -->
                         <label class="pay-method-card {% if form.payment_method.value == 'snapppay' %}active{% endif %}" id="card-method-snapppay" data-eligible-url="{% url 'pay_snapppay_eligible' %}" style="display: none;">
                             <input type="radio" name="payment_method" value="snapppay" {% if form.payment_method.value == 'snapppay' %}checked{% endif %}>
                             <div class="pay-method-info">
@@ -304,7 +305,7 @@
                             <img src="{% static 'images/SnappPayLogo.svg' %}" alt="اسنپ‌پی" class="pay-method-logo pay-method-logo-snapppay">
                         </label>
 
-                        <!-- پرداخت اعتباری ترب‌پی -->
+                        <!-- TorobPay credit payment. -->
                         <label class="pay-method-card {% if form.payment_method.value == 'torobpay' %}active{% endif %}" id="card-method-torob">
                             <input type="radio" name="payment_method" value="torobpay" {% if form.payment_method.value == 'torobpay' %}checked{% endif %}>
                             <div class="pay-method-info">
@@ -319,7 +320,7 @@
                     {% endif %}
                 </div>
 
-                <!-- فیلد توضیحات -->
+                <!-- Description field. -->
                 <div class="pay-form-group">
                     <label for="id_description">توضیحات یا بابت پرداخت (اختیاری)</label>
                     <textarea name="description"
@@ -332,7 +333,7 @@
                     {% endif %}
                 </div>
 
-                <!-- دکمه اتصال به درگاه -->
+                <!-- Gateway button. -->
                 <button type="submit" class="btn btn-primary pay-btn-submit" id="submit-btn">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
@@ -341,7 +342,6 @@
                     <span>پرداخت امن و اتصال به درگاه</span>
                 </button>
 
-                <!-- پیام امنیتی -->
                 <div class="pay-security-note">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
@@ -441,7 +441,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
-    // تابع تبدیل عدد به حروف فارسی
+    // Convert a number to Persian words.
     function numToPersianWords(num) {
         if (!num || isNaN(num) || num <= 0) return '';
         var units = ['', 'یک', 'دو', 'سه', 'چهار', 'پنج', 'شش', 'هفت', 'هشت', 'نه'];
@@ -484,10 +484,11 @@ document.addEventListener('DOMContentLoaded', function () {
         return wordParts.length ? wordParts.join(' و ') + ' تومان' : '';
     }
 
-    // نرمال‌سازی و قالب‌بندی با کاما
+    // Normalize and format the amount with commas.
     function formatAmountInput(immediateCheck) {
         var raw = amountInput.value;
-        // تبدیل ارقام فارسی به انگلیسی و حذف کاراکترهای اضافه
+
+        // Convert Persian digits to English and remove extra characters.
         var persianDigits = '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩';
         var clean = '';
         for (var i = 0; i < raw.length; i++) {
@@ -517,7 +518,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
-    // چیپ‌های مبالغ سریع
+    // Quick amount buttons.
     chips.forEach(function (chip) {
         chip.addEventListener('click', function () {
             var amt = this.getAttribute('data-amount');
@@ -526,13 +527,13 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    // جابجایی استایل انتخاب روش پرداخت
+    // Update the selected payment method styling.
     radios.forEach(function (radio) {
         radio.addEventListener('change', updateCardActiveStates);
     });
     updateCardActiveStates();
 
-    // وضعیت دکمه در زمان ارسال فرم
+    // Update the submit button state.
     if (form) {
         form.addEventListener('submit', function () {
             if (submitBtn) {

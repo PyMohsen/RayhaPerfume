@@ -1,6 +1,5 @@
 from apps.products.models import PerfumeVariant
 
-
 class Cart:
     """
     سبد خرید Session-based
@@ -63,15 +62,17 @@ class Cart:
         del self.session['cart']
         self.save()
 
-    def get_items(self):
+    def get_items(self, *, include_images=True):
         """دریافت آیتم‌های سبد خرید با اطلاعات کامل"""
         variant_ids = self.cart.keys()
-        variants = PerfumeVariant.objects.filter(
+        variants_query = PerfumeVariant.objects.filter(
             id__in=variant_ids
-        ).select_related('perfume').prefetch_related('perfume__images')
+        ).select_related('perfume')
+        if include_images:
+            variants_query = variants_query.prefetch_related('perfume__images')
 
         items = []
-        for variant in variants:
+        for variant in variants_query:
             variant_id = str(variant.id)
             cart_item = self.cart[variant_id]
             item = {
@@ -86,19 +87,33 @@ class Cart:
 
         return items
 
+    def get_totals(self, items=None):
+        """Return all cart totals from one item collection and one query at most."""
+        if items is None:
+            items = self.get_items(include_images=False)
+
+        total_price = 0
+        total_original_price = 0
+        for item in items:
+            total_price += item['total_price']
+            total_original_price += item['total_original_price']
+        return {
+            'total_price': total_price,
+            'total_original_price': total_original_price,
+            'total_discount': total_original_price - total_price,
+        }
+
     def get_total_price(self):
         """مبلغ کل سبد خرید (با تخفیف)"""
-        items = self.get_items()
-        return sum(item['total_price'] for item in items)
+        return self.get_totals()['total_price']
 
     def get_total_original_price(self):
         """مبلغ کل بدون تخفیف"""
-        items = self.get_items()
-        return sum(item['total_original_price'] for item in items)
+        return self.get_totals()['total_original_price']
 
     def get_total_discount(self):
         """مبلغ کل تخفیف"""
-        return self.get_total_original_price() - self.get_total_price()
+        return self.get_totals()['total_discount']
 
     def __len__(self):
         """تعداد کل آیتم‌ها"""

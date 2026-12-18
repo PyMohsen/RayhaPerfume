@@ -3,7 +3,7 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import path, include
 
-# تنظیمات پنل ادمین
+# Admin panel settings.
 admin.site.site_header = 'پنل مدیریت عطر رایحا'
 admin.site.site_title = 'عطر رایحا'
 admin.site.index_title = 'مدیریت فروشگاه'
@@ -20,7 +20,6 @@ from apps.magazine.sitemaps import (
 )
 from apps.core.views import robots_txt_view
 from apps.orders.views import direct_pay_view
-
 
 sitemaps = {
     'static': StaticViewSitemap,
@@ -43,11 +42,11 @@ urlpatterns = [
     path('pay', direct_pay_view),
     path('ckeditor5/', include('django_ckeditor_5.urls')),
 
-    # سئو: نقشه سایت و ربات‌ها
+    # SEO sitemap and robots.txt routes.
     path('sitemap.xml', sitemap, {'sitemaps': sitemaps}, name='django.contrib.sitemaps.views.sitemap'),
     path('robots.txt', robots_txt_view, name='robots_txt'),
-    
-    # مسیرهای فاویکون برای روت اصلی سایت
+
+    # Favicon routes at the site root.
     path('favicon-96x96.png', RedirectView.as_view(url=settings.STATIC_URL + 'images/favicon-96x96.png', permanent=True)),
     path('favicon.svg', RedirectView.as_view(url=settings.STATIC_URL + 'images/favicon.svg', permanent=True)),
     path('favicon.ico', RedirectView.as_view(url=settings.STATIC_URL + 'images/favicon.ico', permanent=True)),
@@ -55,8 +54,7 @@ urlpatterns = [
     path('site.webmanifest', RedirectView.as_view(url=settings.STATIC_URL + 'images/site.webmanifest', permanent=True)),
 ]
 
-
-# سرو فایل‌های استاتیک و مدیا در حالت توسعه
+# Serve static and media files in development.
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)

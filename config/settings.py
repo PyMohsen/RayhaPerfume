@@ -14,9 +14,8 @@ from config.settings_validation import parse_csrf_trusted_origins
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# بارگذاری متغیرهای محیطی
+# Load environment variables.
 load_dotenv(BASE_DIR / '.env')
-
 
 def _env_bool(name, default=False):
     """Read a boolean environment value without treating arbitrary text as truthy."""
@@ -24,7 +23,6 @@ def _env_bool(name, default=False):
     if value is None:
         return default
     return value.strip().lower() in ('true', '1', 'yes', 'on')
-
 
 _SUPPORTED_ENVIRONMENTS = {'development', 'test', 'production'}
 _ENVIRONMENT_ALIASES = {
@@ -105,10 +103,9 @@ CSRF_TRUSTED_ORIGINS = parse_csrf_trusted_origins(
     is_production=IS_PRODUCTION,
 )
 
-# دامنهٔ اصلی برای لینک sitemap و robots.txt؛ در استقرارهای دیگر با env عوض شود.
+# Set the domain for sitemap and robots.txt links through the environment in other deployments.
 SITE_DOMAIN = os.getenv('SITE_DOMAIN', 'rayhaperfume.ir').strip()
 SITE_DOMAIN = SITE_DOMAIN.removeprefix('https://').removeprefix('http://').rstrip('/')
-
 
 # Application definition
 
@@ -168,7 +165,6 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
-
 # Database
 #
 # Test runs are always isolated from the developer's real environment: DB_* is
@@ -204,7 +200,6 @@ else:
         }
     }
 
-
 # Custom User Model
 AUTH_USER_MODEL = 'accounts.CustomUser'
 
@@ -219,7 +214,6 @@ LOGIN_URL = 'accounts:login'
 LOGIN_REDIRECT_URL = 'core:home'
 LOGOUT_REDIRECT_URL = 'core:home'
 
-
 # Password validation
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -229,14 +223,12 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
-
 # Internationalization
 
 LANGUAGE_CODE = 'fa'
 TIME_ZONE = 'Asia/Tehran'
 USE_I18N = True
 USE_TZ = True
-
 
 # Static files (CSS, JavaScript, Images)
 
@@ -249,11 +241,9 @@ STATIC_ROOT = BASE_DIR / os.getenv('STATIC_ROOT', 'staticfiles')
 MEDIA_URL = 'media/'
 MEDIA_ROOT = BASE_DIR / os.getenv('MEDIA_ROOT', 'media')
 
-
 # Default primary key field type
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
-
 
 # Session settings
 
@@ -261,28 +251,22 @@ SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 SESSION_COOKIE_AGE = 60 * 60 * 24 * 30  # 30 days
 SESSION_SAVE_EVERY_REQUEST = True
 
-
 # ============================================
 # Security Settings
 # ============================================
 
-# محافظت در برابر Clickjacking
 X_FRAME_OPTIONS = 'SAMEORIGIN'
 
-# هدرهای امنیتی
 SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 
-# تنظیمات امنیتی Cookie
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
 
-# تنظیمات Referrer-Policy برای درگاه‌های پرداخت
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
-# تنظیمات امنیتی مخصوص Production. Production must fail closed instead of
 # silently serving traffic over plain HTTP or with insecure cookies.
 if IS_PRODUCTION:
     SECURE_SSL_REDIRECT = True
@@ -303,12 +287,10 @@ else:
     SESSION_COOKIE_SECURE = _env_bool('SESSION_COOKIE_SECURE', False)
     CSRF_COOKIE_SECURE = _env_bool('CSRF_COOKIE_SECURE', False)
 
-# محدودیت سایز آپلود فایل
+# Upload size limit.
 FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024  # 5MB
 DATA_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024  # 5MB
 
-
-# SEP settings. دریافت ترمینال واقعی از SEP و ثبت IP سرور نزد پذیرنده الزامی است.
 SEP_TERMINAL_ID = os.getenv('SEP_TERMINAL_ID', '').strip()
 
 # TorobPay CPG credentials (leave empty to keep credit payment unavailable).
@@ -335,7 +317,6 @@ SNAPPPAY_MOCK_MODE = (
 )
 if IS_PRODUCTION and _env_bool('SNAPPPAY_MOCK_MODE', False):
     raise ImproperlyConfigured('SNAPPPAY_MOCK_MODE must never be enabled in production.')
-
 
 # SMS.ir Settings
 SMS_API_KEY = os.getenv('SMS_API_KEY', '')
@@ -457,18 +438,15 @@ if IS_PRODUCTION and not PAYMENT_RESULT_GRANT_ENABLED:
         RuntimeWarning,
     )
 
-
 # Shipping Settings
-SHIPPING_COST = 148000  # هزینه ارسال به تومان
+SHIPPING_COST = 148000  # Shipping cost in toman.
 POSTEX_API_KEY = os.getenv('POSTEX_API_KEY', '').strip()
 POSTEX_COURIER = os.getenv('POSTEX_COURIER', 'IR_POST').strip()
 
-
-# Eitaayar Notification Settings (وب‌سرویس ارسال پیام و اعلان به گروه ایتا)
+# Eitaayar notification settings for messages to the Eitaa group.
 EITAAYAR_TOKEN = os.getenv('EITAAYAR_TOKEN', '').strip()
 EITAAYAR_CHAT_ID = os.getenv('EITAAYAR_CHAT_ID', '').strip()
 EITAAYAR_ENABLED = os.getenv('EITAAYAR_ENABLED', 'True').lower() in ('true', '1', 'yes')
-
 
 # ============================================
 # CKEditor 5 Rich Text Editor Settings

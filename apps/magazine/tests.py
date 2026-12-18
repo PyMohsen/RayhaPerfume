@@ -1,7 +1,6 @@
 """تست‌های جامع سیستم مجله تخصصی عطر رایحا (CMS، سئو، امنیت، ویرایشگر و کارت عطر زنده)."""
 
 import json
-import os
 import shutil
 import tempfile
 from datetime import timedelta
@@ -17,7 +16,6 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
-from apps.core.models import SiteSettings
 from apps.products.models import Gender, Perfume, PerfumeImage, PerfumeVariant
 
 from .models import (
@@ -30,7 +28,6 @@ from .models import (
     Tag,
 )
 from .services import render_article_content, sanitize_magazine_html
-
 
 def _make_test_image_bytes(fmt='PNG', size=(120, 90), color=(120, 60, 140)):
     buf = BytesIO()
@@ -261,12 +258,13 @@ class MagazineDynamicPerfumeCardTests(TestCase):
         self.assertIn('عطر تست اول', html1)
         self.assertIn('عطر تست دوم', html1)
         self.assertIn('انتخاب سردبیر', html1)
-        # قیمت پس از ۱۰٪ تخفیف از ۴,۵۰۰,۰۰۰ -> ۴,۰۵۰,۰۰۰
+
+        # Price after a 10% discount: 4,500,000 to 4,050,000.
         self.assertIn('۴,۰۵۰,۰۰۰ تومان', html1)
         self.assertIn(self.perfume1.get_absolute_url(), html1)
         self.assertIn('عطرهای معرفی‌شده در این مقاله', html1)
 
-        # تغییر قیمت در دیتابیس بدون ویرایش مقاله
+        # Change the database price without editing the article.
         self.variant1.price = 5000000
         self.variant1.discount_percent = 0
         self.variant1.save()
@@ -274,14 +272,14 @@ class MagazineDynamicPerfumeCardTests(TestCase):
         html2 = res2.content.decode('utf-8')
         self.assertIn('۵,۰۰۰,۰۰۰ تومان', html2)
 
-        # ناموجود شدن محصول دوم در دیتابیس
+        # Mark the second product out of stock in the database.
         self.variant2.stock = 0
         self.variant2.save()
         res3 = self.client.get(url)
         html3 = res3.content.decode('utf-8')
         self.assertIn('ناموجود', html3)
 
-        # غیرفعال شدن محصول اول در دیتابیس
+        # Deactivate the first product in the database.
         self.perfume1.is_active = False
         self.perfume1.save()
         res4 = self.client.get(url)
@@ -289,7 +287,8 @@ class MagazineDynamicPerfumeCardTests(TestCase):
         self.assertIn('غیرفعال در فروشگاه', html4)
 
     def test_batched_query_for_multiple_embedded_perfumes(self):
-        # مقایسه تعداد کوئری رندر محتوا برای ۱ محصول در برابر ۵ محصول داخل مقاله (Zero N+1)
+
+        # Compare rendering query counts for one and five embedded products.
         extra_perfumes = [self.perfume1, self.perfume2]
         for idx in range(3, 6):
             p = Perfume.objects.create(
@@ -377,7 +376,7 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         staff_client = Client()
         staff_client.force_login(self.staff_user)
 
-        # جستجوی محصول برای کارت عطر
+        # Search for a product for the perfume card.
         res_search = staff_client.get(reverse('magazine:admin_perfume_search'), {'q': 'کوکو'})
         self.assertEqual(res_search.status_code, 200)
         data = res_search.json()
@@ -386,7 +385,8 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         self.assertEqual(data['results'][0]['final_price'], 9000000)
 
         with override_settings(MEDIA_ROOT=self.temp_media):
-            # آپلود تصویر معتبر PNG -> تبدیل خودکار به WebP
+
+            # Convert a valid uploaded PNG to WebP automatically.
             img_file = SimpleUploadedFile(
                 'bottle.png',
                 _make_test_image_bytes('PNG', size=(200, 150)),
@@ -402,7 +402,6 @@ class MagazineAdminEditorAndUploadTests(TestCase):
             self.assertEqual(up_data['width'], 200)
             self.assertEqual(up_data['height'], 150)
 
-            # جلوگیری از آپلود فایل اجرایی / جعلی با پسوند غیرمجاز یا محتوای جعلی
             bad_exe = SimpleUploadedFile('shell.php', b'<?php echo 1; ?>', content_type='application/x-php')
             res_bad_ext = staff_client.post(reverse('magazine:admin_upload_image'), {'upload': bad_exe})
             self.assertEqual(res_bad_ext.status_code, 400)
@@ -417,7 +416,7 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         author = Author.objects.create(name='مریم راد', role_title='کارشناس عطر')
         tag = Tag.objects.create(name='تابستانی')
 
-        # ۱. بررسی لود شدن صفحه افزودن مقاله و تنظیمات ویرایشگر CKEditor 5 + استودیو بلوک‌ها
+        # 1. Check the article creation page and CKEditor block studio settings.
         from django.conf import settings as django_settings
         def _assert_no_none(obj):
             if isinstance(obj, dict):
@@ -437,7 +436,7 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         self.assertIn('callback:rayhaMagazineEditorPlugin', add_html)
         self.assertIn('magazine_editor.js', add_html)
 
-        # ۲. ایجاد مقاله به‌صورت پیش‌نویس از طریق پنل ادمین
+        # 2. Create a draft article through the admin.
         with override_settings(MEDIA_ROOT=self.temp_media):
             featured = SimpleUploadedFile(
                 'cover.jpg',
@@ -479,7 +478,7 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         self.assertEqual(article.status, Article.Status.DRAFT)
         self.assertTrue(article.featured_image.name.endswith('.webp'))
 
-        # ۲. پیش‌نمایش قبل از انتشار برای مدیر باز است ولی برای عمومی ۴۰۴
+        # 2. Preview is available to staff before publication and returns 404 for the public.
         public_client = Client()
         self.assertEqual(public_client.get(article.get_absolute_url()).status_code, 404)
         preview_res = staff_client.get(reverse('magazine:article_preview', args=[article.pk]))
@@ -487,7 +486,7 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         self.assertEqual(preview_res['X-Robots-Tag'], 'noindex, nofollow')
         self.assertContains(preview_res, 'کوکو مادمازل')
 
-        # ۳. انتشار فوری از پنل ادمین
+        # 3. Publish immediately from the admin.
         pub_res = staff_client.post(
             reverse('admin:magazine_article_change', args=[article.pk]),
             data={
@@ -513,7 +512,7 @@ class MagazineAdminEditorAndUploadTests(TestCase):
         article.refresh_from_db()
         self.assertEqual(article.status, Article.Status.PUBLISHED)
 
-        # ۴. نمایش مقاله در وب‌سایت عمومی + حذف از پنل ادمین
+        # 4. Check the public article and delete it from the admin.
         live_res = public_client.get(article.get_absolute_url())
         self.assertEqual(live_res.status_code, 200)
         self.assertContains(live_res, 'کوکو مادمازل')
@@ -541,7 +540,7 @@ class MagazinePublicViewsSeoAndInteractionTests(TestCase):
         self.category = MagazineCategory.objects.first()
         self.tag = Tag.objects.create(name='عود', slug='عود')
 
-        # ایجاد ۱۲ مقاله منتشرشده برای تست صفحه‌بندی (۹ در هر صفحه)
+        # Create 12 published articles to test pagination at nine per page.
         self.articles = []
         for idx in range(1, 13):
             art = Article.objects.create(
@@ -613,19 +612,19 @@ class MagazinePublicViewsSeoAndInteractionTests(TestCase):
         self.assertEqual(res.status_code, 200)
         content = res.content.decode('utf-8')
 
-        # افزایش واقعی بازدید در اول بار و جلوگیری از تکرار در همان نشست
+        # Count the first view and avoid repeated refreshes in the same session.
         art.refresh_from_db()
         self.assertEqual(art.views_count, 11)
         self.client.get(art.get_absolute_url())
         art.refresh_from_db()
         self.assertEqual(art.views_count, 11)
 
-        # منبع مقاله، TOC و اشتراک‌گذاری
+        # Article sources, table of contents, and sharing.
         self.assertIn('دانشنامه رایحه فرگرنتیکا', content)
         self.assertIn('فهرست مطالب', content)
         self.assertIn('href="#sec-1"', content)
 
-        # بررسی JSON-LD (BlogPosting و BreadcrumbList، بدون Product Schema)
+        # Check JSON-LD for BlogPosting and BreadcrumbList without Product Schema.
         marker = '<script type="application/ld+json">'
         start = content.index(marker) + len(marker)
         end = content.index('</script>', start)
@@ -635,7 +634,7 @@ class MagazinePublicViewsSeoAndInteractionTests(TestCase):
         self.assertIn('BreadcrumbList', types)
         self.assertNotIn('Product', types)
 
-        # بررسی صفحه noindex برای مقاله با allow_index=False
+        # Check the noindex page when allow_index is False.
         noindex_res = self.client.get(self.articles[-1].get_absolute_url())
         self.assertContains(noindex_res, 'noindex, follow')
 
@@ -659,7 +658,7 @@ class MagazinePublicViewsSeoAndInteractionTests(TestCase):
     def test_comments_moderation_likes_and_bookmarks(self):
         art = self.articles[0]
 
-        # ثبت دیدگاه مهمان (در انتظار تأیید)
+        # Submit a guest comment for approval.
         comment_res = self.client.post(
             reverse('magazine:add_comment', args=[art.slug]),
             data={'author_name': 'زهرا', 'body': 'مقاله بسیار کاربردی بود!'},
@@ -668,15 +667,15 @@ class MagazinePublicViewsSeoAndInteractionTests(TestCase):
         comment = ArticleComment.objects.get(article=art)
         self.assertFalse(comment.is_approved)
 
-        # پیش از تأیید مدیر نمایش داده نشود
+        # Hide the comment before staff approval.
         self.assertNotContains(self.client.get(art.get_absolute_url()), 'مقاله بسیار کاربردی بود!')
 
-        # پس از تأیید مدیر نمایش داده شود
+        # Show the comment after staff approval.
         comment.is_approved = True
         comment.save()
         self.assertContains(self.client.get(art.get_absolute_url()), 'مقاله بسیار کاربردی بود!')
 
-        # لایک و ذخیره مقاله
+        # Like and bookmark the article.
         like_res = self.client.post(reverse('magazine:toggle_like', args=[art.slug]))
         self.assertEqual(like_res.status_code, 200)
         self.assertEqual(like_res.json()['status'], 'liked')

@@ -31,14 +31,11 @@ from apps.products.models import PerfumeVariant
 from .coupon_accounting import (
     CouponAccountingConflict,
     CouponAccountingMismatch,
-    append_accounting_audit,
     locked_reservation_queryset,
     release_reservation,
 )
 from .eitaayar import (
     notify_admin_direct_payment,
-    notify_admin_new_order,
-    notify_admin_low_stock,
 )
 from .finalization import (
     FinalizationConflict,
@@ -77,7 +74,6 @@ GATEWAY_TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
 
 _STALE_POLICIES = {'retain', 'expire_local'}
 
-
 class LateCouponReservationPayment(Exception):
     """A verified provider payment arrived without a live reservation authority."""
 
@@ -90,11 +86,9 @@ class ReconcileResult:
     detail_code: str = ''
     message: str = ''
 
-
 # ---------------------------------------------------------------------------
 # Shared evidence / case helpers
 # ---------------------------------------------------------------------------
-
 
 def _append_evidence(
     session: PaymentSession,
@@ -305,11 +299,9 @@ def _verified_evidence(
         amount_rial=amount_rial,
     )
 
-
 # ---------------------------------------------------------------------------
 # Session provider verification (shared with the views layer)
 # ---------------------------------------------------------------------------
-
 
 def _finalize_session_to_order(
     payment_session,
@@ -655,11 +647,9 @@ def record_late_coupon_payment(
             )
         return case
 
-
 # ---------------------------------------------------------------------------
 # Session reconciliation
 # ---------------------------------------------------------------------------
-
 
 def reconcile_session(
     session_id: int,
@@ -942,11 +932,9 @@ def reconcile_pending_sessions(
 
     return stats
 
-
 # ---------------------------------------------------------------------------
 # Stale unverified session policy
 # ---------------------------------------------------------------------------
-
 
 def _validate_policy(policy: str) -> str:
     value = (policy or '').strip().lower()
@@ -1242,11 +1230,9 @@ def expire_stale_unverified_session(
         )
         return 'expired_local'
 
-
 # ---------------------------------------------------------------------------
 # DirectPayment verification and reconciliation
 # ---------------------------------------------------------------------------
-
 
 def _mark_direct_payment_failed(payment):
     with transaction.atomic():

@@ -10,7 +10,6 @@ from django.utils import timezone
 
 from apps.products.models import PerfumeVariant
 
-
 class AppendOnlyQuerySet(models.QuerySet):
     """QuerySet for ledger rows that may only be inserted, never changed."""
 
@@ -123,7 +122,7 @@ class Order(models.Model):
         verbose_name='شماره سفارش'
     )
 
-    # اطلاعات گیرنده
+    # Recipient information.
     full_name = models.CharField(max_length=150, verbose_name='نام گیرنده')
     phone_number = models.CharField(max_length=11, verbose_name='شماره تماس')
     province = models.CharField(max_length=100, verbose_name='استان')
@@ -131,14 +130,14 @@ class Order(models.Model):
     address = models.TextField(verbose_name='آدرس')
     postal_code = models.CharField(max_length=10, verbose_name='کد پستی')
 
-    # مبالغ
+    # Amounts.
     total_price = models.PositiveIntegerField(verbose_name='مبلغ کل')
     discount_amount = models.PositiveIntegerField(default=0, verbose_name='مبلغ تخفیف')
     coupon_discount = models.PositiveIntegerField(default=0, verbose_name='تخفیف کد تخفیف')
     shipping_cost = models.PositiveIntegerField(default=0, verbose_name='هزینه ارسال')
     final_price = models.PositiveIntegerField(verbose_name='مبلغ نهایی')
 
-    # وضعیت
+    # Status.
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
@@ -153,7 +152,7 @@ class Order(models.Model):
         verbose_name='روش پرداخت',
     )
 
-    # اطلاعات پرداخت
+    # Payment information.
     payment_token = models.CharField(
         max_length=50,
         blank=True,
@@ -204,7 +203,7 @@ class Order(models.Model):
         verbose_name='زمان پرداخت'
     )
 
-    # کد تخفیف
+    # Discount code.
     coupon = models.ForeignKey(
         'CouponCode',
         on_delete=models.SET_NULL,
@@ -214,7 +213,7 @@ class Order(models.Model):
         verbose_name='کد تخفیف'
     )
 
-    # کد پیگیری پستی
+    # Postal tracking code.
     tracking_code = models.CharField(
         max_length=50,
         blank=True,
@@ -361,7 +360,8 @@ class OrderItem(models.Model):
         null=True,
         verbose_name='واریانت'
     )
-    # ذخیره اطلاعات در زمان خرید (برای حفظ تاریخچه)
+
+    # Store purchase details to preserve order history.
     perfume_name = models.CharField(max_length=200, verbose_name='نام عطر')
     size = models.IntegerField(verbose_name='حجم (ml)')
     quantity = models.PositiveIntegerField(verbose_name='تعداد')
@@ -770,7 +770,7 @@ class DirectPayment(models.Model):
         verbose_name='وضعیت'
     )
 
-    # اطلاعات درگاه سپ (SEP)
+    # SEP payment gateway information.
     payment_token = models.CharField(
         max_length=200,
         blank=True,
@@ -793,7 +793,7 @@ class DirectPayment(models.Model):
         verbose_name='شماره کارت'
     )
 
-    # اطلاعات درگاه ترب‌پی (TorobPay)
+    # TorobPay gateway information.
     torob_payment_token = models.CharField(
         max_length=200,
         blank=True,
@@ -805,7 +805,7 @@ class DirectPayment(models.Model):
         verbose_name='شناسه تراکنش ترب‌پی'
     )
 
-    # اطلاعات درگاه اسنپ‌پی (SnappPay)
+    # SnappPay gateway information.
     snapppay_payment_token = models.CharField(
         max_length=500,
         blank=True,

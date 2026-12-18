@@ -431,10 +431,10 @@ class ExpiryTests(CouponAccountingServiceTestCase):
 
 class LatePaymentReconciliationBuildBTests(CouponAccountingServiceTestCase):
     def test_late_payment_creates_case_and_append_only_evidence(self):
-        from apps.orders.views import _record_late_coupon_payment
+        from apps.orders.reconciliation import record_late_coupon_payment
 
         reservation = self.make_reserved(expires_at=timezone.now() - timedelta(minutes=1))
-        case = _record_late_coupon_payment(
+        case = record_late_coupon_payment(
             self.session,
             reservation,
             provider='sep',
@@ -446,7 +446,7 @@ class LatePaymentReconciliationBuildBTests(CouponAccountingServiceTestCase):
         self.assertEqual(case.coupon_reservation_id, reservation.pk)
         self.assertEqual(FinancialEvidence.objects.filter(reconciliation_case=case).count(), 1)
 
-        replay = _record_late_coupon_payment(
+        replay = record_late_coupon_payment(
             self.session,
             reservation,
             provider='sep',

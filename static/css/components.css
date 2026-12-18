@@ -1246,7 +1246,6 @@
     border-radius: 2px;
 }
 
-
 /* Related Section */
 .related-section {
     padding: var(--space-10) 0 var(--space-6);
@@ -2154,6 +2153,131 @@ body.drawer-open {
     margin: var(--space-2);
 }
 
+.direct-result-container {
+    max-width: 600px;
+    margin: 3rem auto;
+    padding: 0 1rem;
+}
+
+.payment-result-direct {
+    max-width: none;
+    padding: 2.5rem 2rem;
+    background: #fff;
+    border: 1px solid rgba(0, 0, 0, 0.05);
+    border-radius: 16px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+}
+
+.payment-result-direct h1 {
+    margin-bottom: 0.5rem;
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+.payment-result-direct .result-message {
+    margin-bottom: 2rem;
+    color: #4b5563;
+    font-size: 0.95rem;
+}
+
+.payment-result-direct .result-icon-success,
+.payment-result-direct .result-icon-failed {
+    width: 72px;
+    height: 72px;
+    margin-bottom: 1.5rem;
+}
+
+.payment-result-direct .result-icon-success {
+    color: #10b981;
+    background: #ecfdf5;
+}
+
+.payment-result-direct .result-icon-failed {
+    color: #ef4444;
+    background: #fef2f2;
+}
+
+.payment-result-direct .result-icon svg {
+    width: 42px;
+    height: 42px;
+}
+
+.payment-result-direct .result-details {
+    margin-bottom: 2rem;
+    padding: 1.25rem 1.5rem;
+    border: 1px solid #f3f4f6;
+}
+
+.result-detail-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px dashed #e5e7eb;
+}
+
+.result-detail-row-last {
+    border-bottom: 0;
+}
+
+.result-detail-label {
+    color: #6b7280;
+    font-size: 0.9rem;
+}
+
+.result-detail-value {
+    color: #1f2937;
+    font-weight: 600;
+    text-align: left;
+}
+
+.result-detail-code {
+    color: #111827;
+    font-family: monospace;
+    direction: ltr;
+}
+
+.result-detail-amount {
+    color: #059669;
+    font-size: 1.05rem;
+}
+
+.payment-result-direct.failed .result-detail-amount {
+    color: #ef4444;
+}
+
+.payment-result-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+}
+
+.payment-result-direct .payment-result-actions .btn {
+    margin: 0;
+    padding: 0.75rem 1.5rem;
+    border-radius: 10px;
+}
+
+.payment-result-direct .result-login-message {
+    margin-bottom: 1rem;
+    font-size: 0.9rem;
+}
+
+@media (max-width: 480px) {
+    .payment-result-direct {
+        padding: 2rem 1rem;
+    }
+
+    .payment-result-direct .result-details {
+        padding: 1rem;
+    }
+
+    .result-detail-row {
+        align-items: flex-start;
+    }
+}
+
 /* ---------- Profile ---------- */
 .profile-layout {
     display: grid;
@@ -2232,7 +2356,6 @@ body.drawer-open {
 .profile-nav-link svg {
     flex-shrink: 0;
 }
-
 
 .profile-nav-link:last-child { border-bottom: none; }
 
@@ -3755,7 +3878,6 @@ body.drawer-open {
     background: var(--primary-light) !important;
 }
 
-
 /* ============================================
    Reviews Section
    ============================================ */
@@ -4109,6 +4231,14 @@ body.drawer-open {
 }
 
 /* Empty reviews */
+.reviews-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+    margin-top: 1.5rem;
+}
+
 .reviews-empty {
     text-align: center;
     padding: var(--space-12) var(--space-4);

@@ -935,8 +935,14 @@ class StalePolicySettingsTests(SimpleTestCase):
         env = os.environ.copy()
         env.pop('STALE_UNVERIFIED_SESSION_POLICY', None)
         env['DJANGO_ENV'] = 'test'
+        setup_without_dotenv = (
+            'from unittest.mock import patch\n'
+            "with patch('dotenv.load_dotenv', return_value=False):\n"
+            '    import django\n'
+            '    django.setup()\n'
+        )
         result = subprocess.run(
-            [sys.executable, '-c', 'import django; django.setup()'],
+            [sys.executable, '-c', setup_without_dotenv],
             cwd=os.getcwd(),
             env=env,
             capture_output=True,

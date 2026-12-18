@@ -748,7 +748,7 @@
                     editor.model.insertObject(el, null, null, { findOptimalPosition: 'auto' });
                 }
 
-                // قرار دادن مکان‌نما در پاراگراف بعدی تا بلافاصله بتوان متن یا بلوک دیگری اضافه کرد
+                // Place the caret in the next paragraph so editing can continue immediately.
                 var after = writer.createPositionAfter(el);
                 if (el.nextSibling && el.nextSibling.is('element', 'paragraph')) {
                     writer.setSelection(el.nextSibling, 0);
@@ -812,7 +812,7 @@
 
         editorEl.parentNode.insertBefore(studioBar, editorEl);
 
-        // ورودی مخفی برای جایگزینی سریع تصویر انتخاب‌شده
+        // Use a hidden input to replace the selected image without opening the insert-image dialog.
         var replaceFileInput = document.createElement('input');
         replaceFileInput.type = 'file';
         replaceFileInput.accept = 'image/jpeg,image/png,image/webp,image/gif';

@@ -1,4 +1,3 @@
-from datetime import timedelta
 import logging
 import time
 from urllib.parse import urlencode
@@ -6,7 +5,6 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.cache import cache
 from django.db import transaction
 from django.db import DatabaseError, IntegrityError
 from django.db.models import F
@@ -21,10 +19,8 @@ from django.views.decorators.http import require_GET, require_POST, require_http
 from apps.accounts.models import UserAddress
 from apps.accounts.forms import UserAddressForm, IRAN_PROVINCES_CITIES
 from apps.cart.cart import Cart
-from apps.products.models import PerfumeVariant
 from .models import (
     Order,
-    OrderItem,
     CouponCode,
     PaymentSession,
     DirectPayment,
@@ -50,7 +46,6 @@ from .finalization import (
 )
 from .reconciliation import (
     LateCouponReservationPayment,
-    record_late_coupon_payment as _record_late_coupon_payment,
     reconcile_pending_direct_payment as reconcile_pending_direct_payment_service,
     reconcile_session as reconcile_pending_payment_session_service,
     verify_and_create_snapppay_order,
@@ -62,7 +57,6 @@ from .reconciliation import (
 )
 
 logger = logging.getLogger(__name__)
-
 
 def _remember_result_grant(request, grant):
     """Keep every live result grant in the visitor session, one per checkout tab."""
@@ -144,9 +138,7 @@ def _payment_failure_redirect(payment_session):
     query = urlencode({'session': payment_session.session_key})
     return redirect(f"{reverse('orders:payment_failure')}?{query}")
 
-
 GATEWAY_TERMINAL_STATES = {'REVERT', 'CANCEL', 'CANCELED', 'FAILED', 'EXPIRED'}
-
 
 def _callback_retry_delays():
     """Short backoff used only for transient provider failures during callbacks."""
@@ -337,14 +329,16 @@ def checkout_view(request):
 def _checkout_context(request, address_form=None):
     cart = Cart(request)
     items = cart.get_items()
+    cart_totals = cart.get_totals(items)
     addresses = list(request.user.addresses.all())
     selected_address = addresses[0] if len(addresses) == 1 else None
 
-    coupon, coupon_discount, _ = _resolve_checkout_coupon(request, cart.get_total_price())
+    coupon, coupon_discount, _ = _resolve_checkout_coupon(
+        request, cart_totals['total_price']
+    )
 
     shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
-    total = cart.get_total_price()
-    final_price = total - coupon_discount + shipping_cost
+    final_price = cart_totals['total_price'] - coupon_discount + shipping_cost
     snapppay_eligibility = SnappPayService().check_eligibility(final_price)
     return {
         'items': items,
@@ -353,9 +347,9 @@ def _checkout_context(request, address_form=None):
         'address_form': address_form,
         'address_cities': IRAN_PROVINCES_CITIES,
         'note_value': request.POST.get('note', ''),
-        'total_price': cart.get_total_original_price(),
-        'discount_amount': cart.get_total_discount(),
-        'subtotal': total,
+        'total_price': cart_totals['total_original_price'],
+        'discount_amount': cart_totals['total_discount'],
+        'subtotal': cart_totals['total_price'],
         'coupon_discount': coupon_discount,
         'coupon': coupon,
         'shipping_cost': shipping_cost,
@@ -384,7 +378,7 @@ def apply_coupon_view(request):
     if not coupon.is_valid:
         return JsonResponse({'error': 'کد تخفیف منقضی شده یا به حد استفاده رسیده'}, status=400)
 
-    total = cart.get_total_price()
+    total = cart.get_totals()['total_price']
     if total < coupon.min_order_amount:
         return JsonResponse({
             'error': f'حداقل مبلغ سفارش برای این کد {coupon.min_order_amount:,} تومان است'
@@ -417,7 +411,7 @@ def remove_coupon_view(request):
     cart = Cart(request)
     if cart:
         shipping_cost = getattr(settings, 'SHIPPING_COST', 0)
-        final_price = cart.get_total_price() + shipping_cost
+        final_price = cart.get_totals()['total_price'] + shipping_cost
         snapppay = SnappPayService().check_eligibility(final_price)
         torobpay_eligible = TorobPayService().is_eligible(final_price)
     else:
@@ -450,7 +444,7 @@ def create_order_view(request):
         messages.error(request, 'روش پرداخت انتخاب‌شده معتبر نیست.')
         return redirect('orders:checkout')
 
-    # دریافت یا ایجاد آدرس
+    # Retrieve or create the delivery address.
     if not address_id:
         addresses = list(request.user.addresses.all())
         if len(addresses) == 1:
@@ -482,8 +476,9 @@ def create_order_view(request):
             messages.error(request, 'آدرس انتخاب شده معتبر نیست. لطفاً یک آدرس معتبر انتخاب کنید.')
             return redirect('orders:checkout')
 
-    # بررسی موجودی
+    # Check stock.
     items = cart.get_items()
+    cart_totals = cart.get_totals(items)
     for item in items:
         if item['variant'].stock < item['quantity']:
             messages.error(
@@ -492,13 +487,13 @@ def create_order_view(request):
                 f'کافی نیست. موجودی فعلی: {item["variant"].stock}'
             )
             return redirect('cart:detail')
+    # Calculate amounts.
 
-    # محاسبه مبالغ
-    total_price = cart.get_total_original_price()
-    discount_amount = cart.get_total_discount()
-    subtotal = cart.get_total_price()
+    total_price = cart_totals['total_original_price']
+    discount_amount = cart_totals['total_discount']
+    subtotal = cart_totals['total_price']
 
-    # کد تخفیف
+    # Discount code.
     coupon, coupon_discount, coupon_removed = _resolve_checkout_coupon(request, subtotal)
     if coupon_removed:
         return redirect('orders:checkout')
@@ -515,7 +510,7 @@ def create_order_view(request):
         messages.error(request, 'پرداخت اقساطی و اعتباری اسنپ‌پی برای این سفارش در دسترس نیست. روش دیگری انتخاب کنید.')
         return redirect('orders:checkout')
 
-    # ساخت اطلاعات جلسه پرداخت (هیچ سفارشی در Order ساخته نمی‌شود)
+    # Build the payment session without creating an order yet.
     address_data = {
         'full_name': address.full_name,
         'phone_number': address.phone_number,
@@ -761,7 +756,7 @@ def payment_callback_view(request):
     # Callbacks never authenticate a user. Result pages are protected by an
     # authenticated owner/staff check or a short-lived PaymentResultGrant.
 
-    # اگر سفارش این پرداخت قبلاً با موفقیت ساخته شده باشد (مثلاً رفرش یا تکرار کال‌بک)
+    # Handle an order already created for this payment, such as on a repeated callback.
     if payment_session.status == PaymentSession.Status.COMPLETED and payment_session.order:
         return redirect('orders:payment_result', order_number=payment_session.order.order_number)
 
@@ -896,7 +891,7 @@ def payment_callback_view(request):
     if payment_session.payment_method != Order.PaymentMethod.SEP:
         return _payment_failure_redirect(payment_session)
 
-    # اگر کاربر انصراف داده یا درگاه SEP خطا برگرداند باشد
+    # Handle a cancellation or an error returned by SEP.
     if state != 'OK' or not ref_num:
         payment_session.status = PaymentSession.Status.FAILED
         payment_session.save(update_fields=['status', 'updated_at'])
@@ -1113,7 +1108,7 @@ def cancel_order_view(request, order_number):
                     )
                     return redirect('orders:detail', order_number=order.order_number)
 
-            # برگشت موجودی و استفاده از کد تخفیف
+            # Restore stock and coupon usage.
             if order.status == Order.Status.PROCESSING:
                 restore_order_inventory_and_coupon(order)
 
@@ -1156,7 +1151,7 @@ def request_return_view(request, order_number):
                 messages.error(request, 'امکان ثبت درخواست مرجوعی برای این سفارش در وضعیت فعلی وجود ندارد.')
                 return redirect('orders:detail', order_number=order.order_number)
 
-            # اگر تصویر جدیدی ارسال شده و قبلاً تصویری ذخیره شده باشد، فایل قبلی را پاک می‌کنیم
+            # Delete the previous return image when a new one is submitted.
             if image and order.return_image:
                 try:
                     order.return_image.delete(save=False)
@@ -1217,7 +1212,7 @@ def cancel_return_request_view(request, order_number):
             if revert_status not in valid_statuses:
                 revert_status = Order.Status.DELIVERED
 
-            # پاک‌سازی فایل تصویر مرجوعی در صورت لغو
+            # Remove the return image when the request is cancelled.
             if order.return_image:
                 try:
                     order.return_image.delete(save=False)
@@ -1246,11 +1241,11 @@ def cancel_return_request_view(request, order_number):
     messages.success(request, 'درخواست مرجوعی با موفقیت لغو شد')
     return redirect('orders:detail', order_number=order.order_number)
 
-
-# ==============================================================================
-# پرداخت مستقیم / دلخواه (/pay)
 # ==============================================================================
 
+# ==============================================================================
+
+# Direct payment (/pay).
 def _check_snapppay_eligibility_response(request):
     """Parse amount query param and query SnappPay eligibility dynamically."""
     amount_raw = request.GET.get('amount', '')
@@ -1365,7 +1360,7 @@ def direct_pay_view(request):
                     'payment_provider': 'torobpay',
                 })
 
-            # درگاه بانکی سپ
+            # SEP bank gateway.
             sep = SepPaymentService()
             result = sep.request_payment(
                 amount=payment.amount,
@@ -1513,7 +1508,7 @@ def direct_pay_callback_view(request):
     # Callbacks never authenticate a user or overwrite a single result token.
     # The read-only result page relies on a scoped, expiring PaymentResultGrant.
 
-    # اگر قبلاً تکمیل شده باشد
+    # Handle payments that have already reached a terminal status.
     if payment.status in (
         DirectPayment.Status.COMPLETED,
         DirectPayment.Status.FAILED,
@@ -1521,7 +1516,7 @@ def direct_pay_callback_view(request):
     ):
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
-    # بازگشت از درگاه ترب‌پی
+    # Return from the TorobPay gateway.
     if payment.payment_method == Order.PaymentMethod.TOROBPAY:
         state = callback_data.get('state', '').strip().upper()
         amount = callback_data.get('amount', '').strip()
@@ -1549,10 +1544,9 @@ def direct_pay_callback_view(request):
                 payment.status = DirectPayment.Status.FAILED
                 payment.save(update_fields=['status', 'updated_at'])
 
-
         return redirect('pay_result', tracking_number=payment.tracking_number)
 
-    # بازگشت از درگاه سپ
+    # Return from the SEP gateway.
     if payment.payment_method != Order.PaymentMethod.SEP:
         return redirect('core:home')
 
@@ -1578,7 +1572,7 @@ def direct_pay_callback_view(request):
 
     verified_ref_num = str(sep_result.get('payment_ref_num', ref_num))
 
-    # جلوگیری از Replay Attack: این RefNum نباید برای پرداخت یا سفارش دیگری استفاده شده باشد
+    # Reject a provider reference already attached to another payment or order.
     if (
         DirectPayment.objects.filter(payment_ref_num=verified_ref_num).exclude(pk=payment.pk).exists()
         or Order.objects.filter(payment_ref_num=verified_ref_num).exists()

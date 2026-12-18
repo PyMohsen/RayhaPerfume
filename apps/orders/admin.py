@@ -2,7 +2,6 @@ from django.contrib import admin, messages
 from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError, transaction
-from django.db.models import F
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
@@ -22,7 +21,6 @@ from .eitaayar import (
     notify_admin_tracking_code_updated,
     notify_admin_order_status_changed,
 )
-
 
 class OrderItemInline(admin.TabularInline):
     model = OrderItem
@@ -489,10 +487,12 @@ class OrderAdmin(admin.ModelAdmin):
             super().save_model(request, obj, form, change)
 
         if change:
-            # اگر کد رهگیری پستی اضافه یا ویرایش شد
+
+            # Handle newly added or edited postal tracking codes.
             if 'tracking_code' in form.changed_data and obj.tracking_code and obj.tracking_code != old_tracking:
                 notify_admin_tracking_code_updated(obj.id)
-            # اگر وضعیت سفارش توسط ادمین تغییر کرد
+
+            # Handle order status changes made by an administrator.
             elif 'status' in form.changed_data and obj.status != old_status:
                 if obj.status == Order.Status.CANCELLED:
                     transaction.on_commit(lambda o_id=obj.id: notify_admin_order_cancelled(o_id))
@@ -817,5 +817,4 @@ class DirectPaymentAdmin(admin.ModelAdmin):
             self.message_user(request, 'پرداخت انتخاب‌شده مربوط به اسنپ‌پی نیست.', level=messages.ERROR)
             return None
         return redirect('admin:orders_directpayment_snapppay_cancel', object_id=payment.pk)
-
 

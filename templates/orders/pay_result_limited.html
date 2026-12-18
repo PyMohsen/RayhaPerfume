@@ -4,41 +4,41 @@
 {% block title %}نتیجه پرداخت آنلاین{% endblock %}
 
 {% block content %}
-<div class="container" style="max-width: 600px; margin: 3rem auto; padding: 0 1rem;">
-    <div class="payment-result {% if limited_result.status == 'success' %}success{% else %}failed{% endif %}" style="background: #ffffff; border-radius: 16px; padding: 2.5rem 2rem; box-shadow: 0 10px 30px rgba(0,0,0,0.06); text-align: center; border: 1px solid rgba(0,0,0,0.05);">
+<div class="container direct-result-container">
+    <div class="payment-result payment-result-direct {% if limited_result.status == 'success' %}success{% else %}failed{% endif %}">
         {% if limited_result.status == 'success' %}
-        <h1 style="font-size: 1.5rem; color: #065f46; margin-bottom: 0.5rem; font-weight: 700;">پرداخت با موفقیت انجام شد</h1>
-        <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">تراکنش شما با موفقیت ثبت و تأیید گردید.</p>
+        <h1>پرداخت با موفقیت انجام شد</h1>
+        <p class="result-message">تراکنش شما با موفقیت ثبت و تأیید گردید.</p>
         {% else %}
-        <h1 style="font-size: 1.5rem; color: #991b1b; margin-bottom: 0.5rem; font-weight: 700;">پرداخت ناموفق</h1>
-        <p class="result-message" style="color: #4b5563; font-size: 0.95rem; margin-bottom: 2rem;">تراکنش انجام نشد یا از سوی کاربر/بانک لغو گردید.</p>
+        <h1>پرداخت ناموفق</h1>
+        <p class="result-message">تراکنش انجام نشد یا از سوی کاربر/بانک لغو گردید.</p>
         {% endif %}
 
-        <div class="result-details" style="background: #f9fafb; border-radius: 12px; padding: 1.25rem 1.5rem; margin-bottom: 2rem; text-align: right; border: 1px solid #f3f4f6;">
-            <div style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px dashed #e5e7eb;">
-                <span style="color: #6b7280; font-size: 0.9rem;">شناسه پرداخت:</span>
-                <strong style="color: #111827; font-family: monospace; font-size: 0.95rem; direction: ltr;">{{ limited_result.reference }}</strong>
+        <div class="result-details">
+            <div class="result-detail-row">
+                <span class="result-detail-label">شناسه پرداخت:</span>
+                <strong class="result-detail-value result-detail-code">{{ limited_result.reference }}</strong>
             </div>
-            <div style="display: flex; justify-content: space-between; padding: 0.5rem 0; border-bottom: 1px dashed #e5e7eb;">
-                <span style="color: #6b7280; font-size: 0.9rem;">مبلغ:</span>
-                <strong style="color: #059669; font-size: 1.05rem;">{{ limited_result.amount|price_format }} تومان</strong>
+            <div class="result-detail-row">
+                <span class="result-detail-label">مبلغ:</span>
+                <strong class="result-detail-value result-detail-amount">{{ limited_result.amount|price_format }} تومان</strong>
             </div>
-            <div style="display: flex; justify-content: space-between; padding: 0.5rem 0;{% if limited_result.paid_at %} border-bottom: 1px dashed #e5e7eb;{% endif %}">
-                <span style="color: #6b7280; font-size: 0.9rem;">روش پرداخت:</span>
-                <span style="color: #1f2937; font-weight: 600;">{{ limited_result.method }}</span>
+            <div class="result-detail-row {% if not limited_result.paid_at %}result-detail-row-last{% endif %}">
+                <span class="result-detail-label">روش پرداخت:</span>
+                <span class="result-detail-value">{{ limited_result.method }}</span>
             </div>
             {% if limited_result.paid_at %}
-            <div style="display: flex; justify-content: space-between; padding: 0.5rem 0;">
-                <span style="color: #6b7280; font-size: 0.9rem;">تاریخ و ساعت پرداخت:</span>
-                <span style="color: #374151; font-size: 0.875rem;">{{ limited_result.paid_at|date:"Y/m/d H:i" }}</span>
+            <div class="result-detail-row result-detail-row-last">
+                <span class="result-detail-label">تاریخ و ساعت پرداخت:</span>
+                <span class="result-detail-value">{{ limited_result.paid_at|date:"Y/m/d H:i" }}</span>
             </div>
             {% endif %}
         </div>
 
-        <p class="result-message" style="color: #4b5563; font-size: 0.9rem; margin-bottom: 1rem;">برای مشاهده جزئیات کامل، وارد حساب کاربری خود شوید.</p>
-        <div style="display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap;">
-            <a href="{% url 'accounts:login' %}" class="btn btn-primary" style="padding: 0.75rem 1.5rem; border-radius: 10px;">ورود به حساب کاربری</a>
-            <a href="{% url 'core:home' %}" class="btn btn-outline" style="padding: 0.75rem 1.5rem; border-radius: 10px;">بازگشت به صفحه اصلی</a>
+        <p class="result-message result-login-message">برای مشاهده جزئیات کامل، وارد حساب کاربری خود شوید.</p>
+        <div class="payment-result-actions">
+            <a href="{% url 'accounts:login' %}" class="btn btn-primary">ورود به حساب کاربری</a>
+            <a href="{% url 'core:home' %}" class="btn btn-outline">بازگشت به صفحه اصلی</a>
         </div>
     </div>
 </div>

@@ -6,7 +6,6 @@ from django.utils.html import strip_tags
 from .models import SiteSettings, Slider, FAQCategory, FAQ, ContactMessage
 from apps.orders.eitaayar import notify_admin_contact_message
 
-
 @admin.register(SiteSettings)
 class SiteSettingsAdmin(admin.ModelAdmin):
     """تنظیمات سایت - فقط یک نمونه مجاز"""
@@ -32,7 +31,8 @@ class SiteSettingsAdmin(admin.ModelAdmin):
     )
 
     def has_add_permission(self, request):
-        # فقط یک نمونه مجاز
+
+        # Allow only one instance.
         return not SiteSettings.objects.exists()
 
     def has_delete_permission(self, request, obj=None):

@@ -10,7 +10,6 @@
 
 from django.db import migrations, models
 
-
 def copy_scent_family_to_m2m(apps, schema_editor):
     """
     انتقال داده‌های FK قدیمی (scent_family_id) به جدول M2M جدید (scent_families).
@@ -19,8 +18,8 @@ def copy_scent_family_to_m2m(apps, schema_editor):
     Perfume = apps.get_model('products', 'Perfume')
     db_alias = schema_editor.connection.alias
 
-    # واکشی تمام عطرهایی که scent_family_id دارند
-    # در این مرحله هنوز ستون scent_family_id در دیتابیس وجود دارد
+    # Copy perfumes with an existing scent family while the old column is present.
+    # The scent_family_id column still exists at this point.
     for perfume in Perfume.objects.using(db_alias).filter(scent_family_id__isnull=False):
         perfume.scent_families.add(perfume.scent_family_id)
 
@@ -42,7 +41,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        # ── Step 1: اضافه کردن فیلد M2M جدید (ستون FK قدیم هنوز سر جایش است) ──
+        # Step 1: Add the new M2M field while retaining the old foreign key.
         migrations.AddField(
             model_name='perfume',
             name='scent_families',
@@ -54,10 +53,10 @@ class Migration(migrations.Migration):
             ),
         ),
 
-        # ── Step 2: کپی داده از FK قدیم به M2M جدید ──
+        # Step 2: Copy the existing relations into the M2M table.
         migrations.RunPython(copy_scent_family_to_m2m, reverse_code=reverse_copy),
 
-        # ── Step 3: حذف ستون FK قدیم ──
+        # Step 3: Remove the old foreign-key column after the copy.
         migrations.RemoveField(
             model_name='perfume',
             name='scent_family',
