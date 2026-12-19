@@ -71,7 +71,7 @@
                 <h2 class="scent-recommendation-title">پیشنهاد<br>خوش رایحه</h2>
                 <span class="scent-recommendation-subtitle">تخفیف‌های ویژه</span>
             </div>
-            <div class="scent-recommendation-grid">
+            <div class="scent-recommendation-grid home-shelf-products">
                 {% if discounted_perfumes %}
                     {% for perfume in discounted_perfumes|slice:":4" %}
                         {% include 'partials/_product_card.html' with perfume=perfume %}
@@ -98,7 +98,7 @@
             </div>
             <a href="{% url 'products:list' %}?gender=مردانه" class="themed-shelf-btn-all">همه</a>
         </div>
-        <div class="products-grid">
+        <div class="products-grid home-shelf-products">
             {% for perfume in men_perfumes %}
                 {% include 'partials/_product_card.html' with perfume=perfume %}
             {% empty %}
@@ -120,7 +120,7 @@
             </div>
             <a href="{% url 'products:list' %}?gender=زنانه" class="themed-shelf-btn-all">همه</a>
         </div>
-        <div class="products-grid">
+        <div class="products-grid home-shelf-products">
             {% for perfume in women_perfumes %}
                 {% include 'partials/_product_card.html' with perfume=perfume %}
             {% empty %}
@@ -138,7 +138,7 @@
             <h2 class="dark-shelf-title">پرفروش‌ترین عطرهای سال</h2>
             <a href="{% url 'products:list' %}?sort=popular" class="dark-shelf-btn-all">همه</a>
         </div>
-        <div class="products-grid">
+        <div class="products-grid home-shelf-products">
             {% for perfume in popular_perfumes|slice:":5" %}
                 {% include 'partials/_product_card.html' with perfume=perfume %}
             {% endfor %}

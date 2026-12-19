@@ -1038,3 +1038,30 @@
     }
 }
 
+/* Home shelves scroll horizontally on phones and small tablets. */
+@media (max-width: 768px) {
+    .scent-recommendation-content {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .home-shelf-products {
+        display: flex;
+        flex-wrap: nowrap;
+        gap: var(--space-3);
+        min-width: 0;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: var(--space-2) var(--space-1) var(--space-3);
+        scroll-snap-type: x proximity;
+        scroll-padding-inline: var(--space-1);
+        scrollbar-width: thin;
+        scrollbar-color: var(--gray-300) transparent;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .home-shelf-products > .product-card {
+        flex: 0 0 clamp(145px, 42vw, 205px);
+        min-width: 0;
+        scroll-snap-align: start;
+    }
+}
