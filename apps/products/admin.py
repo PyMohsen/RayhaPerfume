@@ -6,6 +6,7 @@ from uuid import uuid4
 from .models import (
     Gender, Season, ScentFamily, Nature, Taste, Scent,
     Note, Perfume, PerfumeNote, PerfumeVariant, PerfumeImage,
+    PerfumeScentScore, PerfumeSeasonScore, PerfumeTasteScore, PerfumeNatureScore,
     Wishlist, Review, ReviewLike,
 )
 from apps.orders.eitaayar import notify_admin_new_review
@@ -76,6 +77,30 @@ class PerfumeImageInline(admin.TabularInline):
     extra = 1
 
 
+class PerfumeScentScoreInline(admin.TabularInline):
+    model = PerfumeScentScore
+    fields = ('scent', 'percent')
+    extra = 1
+
+
+class PerfumeSeasonScoreInline(admin.TabularInline):
+    model = PerfumeSeasonScore
+    fields = ('season', 'percent')
+    extra = 1
+
+
+class PerfumeTasteScoreInline(admin.TabularInline):
+    model = PerfumeTasteScore
+    fields = ('taste', 'percent')
+    extra = 1
+
+
+class PerfumeNatureScoreInline(admin.TabularInline):
+    model = PerfumeNatureScore
+    fields = ('nature', 'percent')
+    extra = 1
+
+
 @admin.register(Perfume)
 class PerfumeAdmin(admin.ModelAdmin):
     change_list_template = 'admin/products/perfume/change_list.html'
@@ -89,15 +114,34 @@ class PerfumeAdmin(admin.ModelAdmin):
         'updated_at',
     )
     list_filter = (
-        'is_active', 'is_featured', 'gender', 'nature',
+        'is_active', 'is_featured', 'gender', 'natures',
         'scent_families', 'seasons', 'tastes'
     )
     search_fields = ('name', 'name_en', 'brand', 'description')
     prepopulated_fields = {'slug': ('name_en',)}
-    filter_horizontal = ('seasons', 'tastes', 'scents', 'scent_families')
+    filter_horizontal = ('scent_families',)
     readonly_fields = ('views_count', 'created_at', 'updated_at')
 
-    inlines = [PerfumeVariantInline, PerfumeImageInline, PerfumeNoteInline]
+    inlines = [
+        PerfumeScentScoreInline, PerfumeSeasonScoreInline, PerfumeTasteScoreInline,
+        PerfumeNatureScoreInline, PerfumeVariantInline, PerfumeImageInline, PerfumeNoteInline,
+    ]
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        perfume = form.instance
+        scores = list(perfume.nature_scores.select_related('nature'))
+        primary = min(
+            scores,
+            key=lambda score: (
+                score.percent is None, -(score.percent or 0), score.nature.order, score.nature_id,
+            ),
+            default=None,
+        )
+        nature_id = primary.nature_id if primary else None
+        if perfume.nature_id != nature_id:
+            perfume.nature_id = nature_id
+            perfume.save(update_fields=['nature'])
 
     def get_queryset(self, request):
         return super().get_queryset(request).prefetch_related('variants')
@@ -202,7 +246,7 @@ class PerfumeAdmin(admin.ModelAdmin):
             'fields': ('name', 'name_en', 'slug', 'brand', 'short_description', 'description')
         }),
         ('دسته‌بندی‌ها', {
-            'fields': ('gender', 'seasons', 'scent_families', 'nature', 'tastes', 'scents')
+            'fields': ('gender', 'scent_families')
         }),
         ('مشخصات فنی', {
             'fields': ('longevity', 'sillage', 'gender_male_percent', 'gender_female_percent')

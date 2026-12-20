@@ -16,6 +16,7 @@ from .models import (
     ScentFamily, PerfumeVariant, Wishlist,
     Review, ReviewLike,
 )
+from .presentation import build_note_layers, build_product_profile
 from apps.orders.models import Order
 from apps.orders.eitaayar import notify_admin_new_review
 
@@ -109,7 +110,9 @@ def product_list_view(request):
         perfumes = perfumes.filter(gender__slug__in=selected_genders)
 
     if selected_natures:
-        perfumes = perfumes.filter(nature__slug__in=selected_natures)
+        perfumes = perfumes.filter(
+            Q(natures__slug__in=selected_natures) | Q(nature__slug__in=selected_natures)
+        )
 
     if selected_tastes:
         perfumes = perfumes.filter(tastes__slug__in=selected_tastes)
@@ -258,7 +261,8 @@ def product_detail_view(request, slug):
         Perfume.objects.select_related(
             'gender', 'nature'
         ).prefetch_related(
-            'variants', 'images', 'seasons', 'tastes', 'scents',
+            'variants', 'images', 'season_scores__season', 'taste_scores__taste',
+            'scent_scores__scent', 'nature_scores__nature',
             'scent_families', 'perfume_notes__note',
         ),
         slug=slug,
@@ -341,6 +345,8 @@ def product_detail_view(request, slug):
 
     context = {
         'perfume': perfume,
+        'product_profile': build_product_profile(perfume),
+        'note_layers': build_note_layers(perfume),
         'related_perfumes': related_perfumes,
         'is_wishlisted': is_wishlisted,
         'reviews': reviews_page,
@@ -507,14 +513,15 @@ def add_review_view(request, slug):
 
     body = request.POST.get('body', '').strip()
     parent_id = request.POST.get('parent_id')
+    review_url = f'{perfume.get_absolute_url()}#reviews'
 
     if not body:
         messages.error(request, 'لطفاً متن نظر را وارد کنید.')
-        return redirect('products:detail', slug=slug)
+        return redirect(review_url)
 
     if len(body) > 1000:
         messages.error(request, 'متن نظر نباید بیشتر از ۱۰۰۰ کاراکتر باشد.')
-        return redirect('products:detail', slug=slug)
+        return redirect(review_url)
 
     parent = None
     if parent_id:
@@ -532,7 +539,7 @@ def add_review_view(request, slug):
     notify_admin_new_review(review.id)
 
     messages.success(request, 'نظر شما ثبت شد و پس از تأیید نمایش داده خواهد شد.')
-    return redirect('products:detail', slug=slug)
+    return redirect(review_url)
 
 
 @login_required

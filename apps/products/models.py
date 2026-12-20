@@ -1,5 +1,6 @@
 import re
 from urllib.parse import unquote
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.urls import reverse
 from django.utils.text import slugify
@@ -274,6 +275,7 @@ class Perfume(models.Model):
     )
     seasons = models.ManyToManyField(
         Season,
+        through='PerfumeSeasonScore',
         blank=True,
         related_name='perfumes',
         verbose_name='فصل‌ها'
@@ -292,14 +294,23 @@ class Perfume(models.Model):
         related_name='perfumes',
         verbose_name='طبع'
     )
+    natures = models.ManyToManyField(
+        Nature,
+        through='PerfumeNatureScore',
+        blank=True,
+        related_name='profile_perfumes',
+        verbose_name='طبع‌ها',
+    )
     tastes = models.ManyToManyField(
         Taste,
+        through='PerfumeTasteScore',
         blank=True,
         related_name='perfumes',
         verbose_name='طعم‌ها'
     )
     scents = models.ManyToManyField(
         Scent,
+        through='PerfumeScentScore',
         blank=True,
         related_name='perfumes',
         verbose_name='رایحه‌ها'
@@ -322,11 +333,13 @@ class Perfume(models.Model):
     # Gender percentages.
     gender_male_percent = models.PositiveIntegerField(
         default=50,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
         verbose_name='درصد مردانه',
         help_text='درصد مناسب بودن برای آقایان'
     )
     gender_female_percent = models.PositiveIntegerField(
         default=50,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
         verbose_name='درصد زنانه',
         help_text='درصد مناسب بودن برای خانم‌ها'
     )
@@ -552,6 +565,73 @@ class Perfume(models.Model):
         if len(clean) > 155:
             clean = clean[:152].rstrip() + '...'
         return clean
+
+
+class PerfumeAttributeScore(models.Model):
+    percent = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name='درصد',
+        help_text='شدت این ویژگی از ۰ تا ۱۰۰. برای درصد نامشخص خالی بگذارید.',
+    )
+
+    class Meta:
+        abstract = True
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(percent__isnull=True) | models.Q(percent__gte=0, percent__lte=100),
+                name='%(app_label)s_%(class)s_percent_range',
+            ),
+        ]
+
+
+class PerfumeScentScore(PerfumeAttributeScore):
+    perfume = models.ForeignKey(Perfume, on_delete=models.CASCADE, related_name='scent_scores')
+    scent = models.ForeignKey(Scent, on_delete=models.CASCADE, related_name='+', verbose_name='رایحه')
+
+    class Meta(PerfumeAttributeScore.Meta):
+        abstract = False
+        unique_together = ('perfume', 'scent')
+        ordering = ('scent__order', 'scent__name')
+        verbose_name = 'درصد رایحه'
+        verbose_name_plural = 'درصد رایحه‌ها'
+
+
+class PerfumeSeasonScore(PerfumeAttributeScore):
+    perfume = models.ForeignKey(Perfume, on_delete=models.CASCADE, related_name='season_scores')
+    season = models.ForeignKey(Season, on_delete=models.CASCADE, related_name='+', verbose_name='فصل')
+
+    class Meta(PerfumeAttributeScore.Meta):
+        abstract = False
+        unique_together = ('perfume', 'season')
+        ordering = ('season__order', 'season__name')
+        verbose_name = 'درصد فصل'
+        verbose_name_plural = 'درصد فصل‌ها'
+
+
+class PerfumeTasteScore(PerfumeAttributeScore):
+    perfume = models.ForeignKey(Perfume, on_delete=models.CASCADE, related_name='taste_scores')
+    taste = models.ForeignKey(Taste, on_delete=models.CASCADE, related_name='+', verbose_name='طعم')
+
+    class Meta(PerfumeAttributeScore.Meta):
+        abstract = False
+        unique_together = ('perfume', 'taste')
+        ordering = ('taste__order', 'taste__name')
+        verbose_name = 'درصد طعم'
+        verbose_name_plural = 'درصد طعم‌ها'
+
+
+class PerfumeNatureScore(PerfumeAttributeScore):
+    perfume = models.ForeignKey(Perfume, on_delete=models.CASCADE, related_name='nature_scores')
+    nature = models.ForeignKey(Nature, on_delete=models.CASCADE, related_name='+', verbose_name='طبع')
+
+    class Meta(PerfumeAttributeScore.Meta):
+        abstract = False
+        unique_together = ('perfume', 'nature')
+        ordering = ('nature__order', 'nature__name')
+        verbose_name = 'درصد طبع'
+        verbose_name_plural = 'درصد طبع‌ها'
 
 
 class PerfumeNote(models.Model):

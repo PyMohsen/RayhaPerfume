@@ -14,6 +14,10 @@
     {% endif %}
 {% endblock %}
 
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/product_detail.css' %}">
+{% endblock %}
+
 {% block content %}
 <div class="container">
     <!-- Breadcrumb -->
@@ -156,314 +160,161 @@
         </div>
     </div>
 
-    <!-- Product Tabs -->
-    <div class="product-tabs">
-        <div class="tabs-nav">
-            <button class="tab-btn active" data-tab="specs">مشخصات</button>
-            <button class="tab-btn" data-tab="notes">نوت‌های عطر</button>
-            <button class="tab-btn" data-tab="scents">رایحه و طعم</button>
-            <button class="tab-btn" data-tab="description">توضیحات</button>
-            <button class="tab-btn" data-tab="reviews">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align: -2px; margin-left: 4px;">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+    {% include 'products/_fragrance_profile.html' %}
+
+    {% if note_layers %}
+        {% include 'products/_fragrance_notes.html' %}
+    {% endif %}
+
+    <section class="detail-section" id="description">
+        {% include 'products/_profile_heading.html' with heading="توضیحات عطر" icon="description" only %}
+        {% if perfume.description %}
+        <div class="product-description">
+            {{ perfume.description|safe }}
+        </div>
+        {% else %}
+        <p class="fragrance-empty">توضیحاتی برای این عطر ثبت نشده است.</p>
+        {% endif %}
+    </section>
+
+    <section class="detail-section" id="reviews">
+        <div class="detail-review-heading">
+            {% include 'products/_profile_heading.html' with heading="نظرات کاربران" icon="reviews" only %}
+            {% if reviews_count %}<span class="detail-review-count">{{ reviews_count|persian_digits }}</span>{% endif %}
+        </div>
+        <div class="reviews-section">
+
+            <!-- Review form. -->
+            {% if user.is_authenticated %}
+            <div class="review-form-card">
+                <h3 class="review-form-title">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
+                        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
+                    </svg>
+                    نظر خود را بنویسید
+                </h3>
+                <form action="{% url 'products:add_review' slug=perfume.slug %}" method="post" class="review-form">
+                    {% csrf_token %}
+                    <textarea name="body" rows="4" placeholder="نظر شما درباره این عطر..." maxlength="1000" required class="review-textarea" id="review-textarea"></textarea>
+                    <div class="review-form-footer">
+                        <span class="review-char-count" id="review-char-count">۰ / ۱٬۰۰۰</span>
+                        <button type="submit" class="btn btn-primary btn-review-submit">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="22" y1="2" x2="11" y2="13"/>
+                                <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                            </svg>
+                            ارسال نظر
+                        </button>
+                    </div>
+                </form>
+            </div>
+            {% else %}
+            <div class="review-login-prompt">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                    <circle cx="12" cy="7" r="4"/>
                 </svg>
-                نظرات
-                {% if reviews_count %}<span class="tab-badge">{{ reviews_count|persian_digits }}</span>{% endif %}
-            </button>
-        </div>
-
-        <!-- Specs Tab -->
-        <div class="tab-content active" id="tab-specs">
-            <div class="specs-header">
-                <span class="specs-diamond">◆</span>
-                <h3>مشخصات</h3>
-                <span class="specs-diamond">◆</span>
+                <p>برای ثبت نظر ابتدا <a href="{% url 'accounts:login' %}?next={{ request.path }}">وارد حساب کاربری</a> خود شوید.</p>
             </div>
-            <table class="specs-table">
-                <tr>
-                    <th>نام عطر</th>
-                    <td>{{ perfume.name }}</td>
-                </tr>
-                <tr>
-                    <th>برند</th>
-                    <td>{{ perfume.brand }}</td>
-                </tr>
-                {% if perfume.nature %}
-                <tr>
-                    <th>طبع</th>
-                    <td>{{ perfume.nature.name }}</td>
-                </tr>
-                {% endif %}
-                {% if perfume.scent_families.all %}
-                <tr>
-                    <th>گروه بویایی</th>
-                    <td>{% for sf in perfume.scent_families.all %}{{ sf.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
-                </tr>
-                {% endif %}
-                {% if perfume.gender %}
-                <tr>
-                    <th>مناسب</th>
-                    <td>{{ perfume.gender.name }}</td>
-                </tr>
-                {% endif %}
-                <tr>
-                    <th>حجم</th>
-                    <td>{{ perfume.specs_volume }}</td>
-                </tr>
-                <tr>
-                    <th>ماندگاری</th>
-                    <td>{{ perfume.get_longevity_display }}</td>
-                </tr>
-                <tr>
-                    <th>پراکندگی</th>
-                    <td>{{ perfume.get_sillage_display }}</td>
-                </tr>
-                {% if perfume.top_notes %}
-                <tr>
-                    <th>اسانس اولیه</th>
-                    <td>{% for pn in perfume.top_notes %}{{ pn.note.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
-                </tr>
-                {% endif %}
-                {% if perfume.middle_notes %}
-                <tr>
-                    <th>اسانس میانی</th>
-                    <td>{% for pn in perfume.middle_notes %}{{ pn.note.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
-                </tr>
-                {% endif %}
-                {% if perfume.base_notes %}
-                <tr>
-                    <th>اسانس پایانی</th>
-                    <td>{% for pn in perfume.base_notes %}{{ pn.note.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
-                </tr>
-                {% endif %}
-            </table>
-        </div>
+            {% endif %}
 
-        <!-- Notes Tab -->
-        <div class="tab-content" id="tab-notes">
-            {% if perfume.top_notes %}
-            <div class="notes-section">
-                <h3 class="notes-title">
-                    <svg class="note-header-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
-                        <circle cx="12" cy="12" r="3"/>
-                    </svg>
-                    نوت آغازی
-                </h3>
-                <div class="notes-grid">
-                    {% for pn in perfume.top_notes %}
-                    <div class="note-item">
-                        {% if pn.note.image %}
-                        <img src="{{ pn.note.image.url }}" alt="{{ pn.note.name }}" class="note-image">
-                        {% else %}
-                        <div class="note-placeholder">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.4 19 2c1 2 2 4.1 2 9 0 4.4-3.6 9-10 9z"/>
-                                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+            <!-- Review list. -->
+            {% if reviews %}
+            <div class="reviews-list">
+                {% for review in reviews %}
+                <div class="review-card" id="review-{{ review.id }}">
+                    <div class="review-header">
+                        <div class="review-avatar">
+                            {% if review.user.avatar %}
+                            <img src="{{ review.user.avatar.url }}" alt="{{ review.user.get_full_name }}">
+                            {% else %}
+                            <span>{{ review.user.get_short_name|first }}</span>
+                            {% endif %}
+                        </div>
+                        <div class="review-meta">
+                            <div class="review-author-row">
+                                <span class="review-author">{{ review.user.get_full_name }}</span>
+                                {% if review.user.id in buyer_user_ids %}
+                                <span class="buyer-tag">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                                        <polyline points="20 6 9 17 4 12"/>
+                                    </svg>
+                                    خریدار
+                                </span>
+                                {% endif %}
+                            </div>
+                            <span class="review-date">{{ review.created_at|jalali_date }}</span>
+                        </div>
+                    </div>
+                    <div class="review-body">{{ review.body|linebreaksbr }}</div>
+                    <div class="review-actions">
+                        {% if user.is_authenticated %}
+                        <button class="review-action-btn review-like-btn {% if review.id in user_liked_reviews %}liked{% endif %}"
+                                data-review-id="{{ review.id }}"
+                                data-url="{% url 'products:toggle_review_like' review_id=review.id %}">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if review.id in user_liked_reviews %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                             </svg>
-                        </div>
-                        {% endif %}
-                        <span class="note-name">{{ pn.note.name }}</span>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-
-            {% if perfume.middle_notes %}
-            <div class="notes-section">
-                <h3 class="notes-title">
-                    <svg class="note-header-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
-                        <path d="M6.5 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
-                        <path d="M17.5 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
-                        <path d="M12 17.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
-                        <circle cx="12" cy="12" r="2"/>
-                    </svg>
-                    نوت میانی
-                </h3>
-                <div class="notes-grid">
-                    {% for pn in perfume.middle_notes %}
-                    <div class="note-item">
-                        {% if pn.note.image %}
-                        <img src="{{ pn.note.image.url }}" alt="{{ pn.note.name }}" class="note-image">
+                            <span class="like-count">{{ review.total_likes|persian_digits }}</span>
+                        </button>
                         {% else %}
-                        <div class="note-placeholder">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.4 19 2c1 2 2 4.1 2 9 0 4.4-3.6 9-10 9z"/>
-                                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+                        <span class="review-action-btn review-like-static">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                             </svg>
-                        </div>
+                            <span class="like-count">{{ review.total_likes|persian_digits }}</span>
+                        </span>
                         {% endif %}
-                        <span class="note-name">{{ pn.note.name }}</span>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
 
-            {% if perfume.base_notes %}
-            <div class="notes-section">
-                <h3 class="notes-title">
-                    <svg class="note-header-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 3v18"/>
-                        <path d="M5 7.5h14"/>
-                        <path d="M3 12h18"/>
-                        <path d="M6 16.5h12"/>
-                    </svg>
-                    نوت پایانی
-                </h3>
-                <div class="notes-grid">
-                    {% for pn in perfume.base_notes %}
-                    <div class="note-item">
-                        {% if pn.note.image %}
-                        <img src="{{ pn.note.image.url }}" alt="{{ pn.note.name }}" class="note-image">
-                        {% else %}
-                        <div class="note-placeholder">
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.4 19 2c1 2 2 4.1 2 9 0 4.4-3.6 9-10 9z"/>
-                                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+                        {% if user.is_authenticated %}
+                        <button class="review-action-btn review-reply-toggle" data-review-id="{{ review.id }}">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="15 10 20 15 15 20"/>
+                                <path d="M4 4v7a4 4 0 0 0 4 4h12"/>
                             </svg>
-                        </div>
+                            پاسخ
+                        </button>
                         {% endif %}
-                        <span class="note-name">{{ pn.note.name }}</span>
                     </div>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-        </div>
 
-        <!-- Scents Tab -->
-        <div class="tab-content" id="tab-scents">
-            <!-- Season -->
-            {% if perfume.seasons.all %}
-            <div class="scent-section">
-                <h3 class="scent-section-title">فصل عطر</h3>
-                <div class="season-cards">
-                    {% for season in perfume.seasons.all %}
-                    <div class="season-card active">
-                        {% if season.icon %}
-                        <img src="{{ season.icon.url }}" alt="{{ season.name }}" class="season-icon">
-                        {% endif %}
-                        <span>{{ season.name }}</span>
+                    <!-- Reply form. -->
+                    {% if user.is_authenticated %}
+                    <div class="reply-form-container" id="reply-form-{{ review.id }}" style="display: none;">
+                        <form action="{% url 'products:add_review' slug=perfume.slug %}" method="post" class="reply-form">
+                            {% csrf_token %}
+                            <input type="hidden" name="parent_id" value="{{ review.id }}">
+                            <textarea name="body" rows="3" placeholder="پاسخ شما..." maxlength="1000" required class="review-textarea reply-textarea"></textarea>
+                            <div class="reply-form-actions">
+                                <button type="submit" class="btn btn-sm btn-primary">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                        <line x1="22" y1="2" x2="11" y2="13"/>
+                                        <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                                    </svg>
+                                    ارسال پاسخ
+                                </button>
+                                <button type="button" class="btn btn-sm btn-ghost reply-cancel" data-review-id="{{ review.id }}">انصراف</button>
+                            </div>
+                        </form>
                     </div>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-
-            <!-- Scent Bars -->
-            {% if perfume.scents.all %}
-            <div class="scent-section">
-                <h3 class="scent-section-title">رایحه عطر</h3>
-                <div class="scent-bars">
-                    {% for scent in perfume.scents.all %}
-                    <div class="scent-bar">
-                        <span class="scent-name">{{ scent.name }}</span>
-                        <div class="scent-bar-track">
-                            <div class="scent-bar-fill" style="background-color: {{ scent.color }}; width: 80%;"></div>
-                        </div>
-                    </div>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
-
-            <!-- Nature & Taste -->
-            {% if perfume.nature or perfume.tastes.all %}
-            <div class="scent-section">
-                <h3 class="scent-section-title">طبع و طعم عطر</h3>
-                <div class="taste-tags">
-                    {% if perfume.nature %}
-                    <span class="taste-tag">{{ perfume.nature.name }}</span>
                     {% endif %}
-                    {% for taste in perfume.tastes.all %}
-                    <span class="taste-tag">{{ taste.name }}</span>
-                    {% endfor %}
-                </div>
-            </div>
-            {% endif %}
 
-            <!-- Gender Percentage -->
-            <div class="scent-section">
-                <h3 class="scent-section-title">جنسیت عطر</h3>
-                <div class="gender-chart">
-                    <div class="gender-bar">
-                        <div class="gender-male" style="width: {{ perfume.gender_male_percent }}%;">
-                            <span>{{ perfume.gender_male_percent|persian_digits }}% مردانه</span>
-                        </div>
-                        <div class="gender-female" style="width: {{ perfume.gender_female_percent }}%;">
-                            <span>{{ perfume.gender_female_percent|persian_digits }}% زنانه</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Description Tab -->
-        <div class="tab-content" id="tab-description">
-            <div class="product-description">
-                {{ perfume.description|safe }}
-            </div>
-        </div>
-
-        <!-- Reviews Tab -->
-        <div class="tab-content" id="tab-reviews">
-            <div class="reviews-section">
-
-                <!-- Review form. -->
-                {% if user.is_authenticated %}
-                <div class="review-form-card">
-                    <h3 class="review-form-title">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                            <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-                        </svg>
-                        نظر خود را بنویسید
-                    </h3>
-                    <form action="{% url 'products:add_review' slug=perfume.slug %}" method="post" class="review-form">
-                        {% csrf_token %}
-                        <textarea name="body" rows="4" placeholder="نظر شما درباره این عطر..." maxlength="1000" required class="review-textarea" id="review-textarea"></textarea>
-                        <div class="review-form-footer">
-                            <span class="review-char-count" id="review-char-count">۰ / ۱٬۰۰۰</span>
-                            <button type="submit" class="btn btn-primary btn-review-submit">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <line x1="22" y1="2" x2="11" y2="13"/>
-                                    <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-                                </svg>
-                                ارسال نظر
-                            </button>
-                        </div>
-                    </form>
-                </div>
-                {% else %}
-                <div class="review-login-prompt">
-                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-                        <circle cx="12" cy="7" r="4"/>
-                    </svg>
-                    <p>برای ثبت نظر ابتدا <a href="{% url 'accounts:login' %}?next={{ request.path }}">وارد حساب کاربری</a> خود شوید.</p>
-                </div>
-                {% endif %}
-
-                <!-- Review list. -->
-                {% if reviews %}
-                <div class="reviews-list">
-                    {% for review in reviews %}
-                    <div class="review-card" id="review-{{ review.id }}">
+                    <!-- Replies. -->
+                    {% for reply in review.replies.all %}
+                    {% if reply.is_approved %}
+                    <div class="review-reply">
                         <div class="review-header">
-                            <div class="review-avatar">
-                                {% if review.user.avatar %}
-                                <img src="{{ review.user.avatar.url }}" alt="{{ review.user.get_full_name }}">
+                            <div class="review-avatar review-avatar-sm">
+                                {% if reply.user.avatar %}
+                                <img src="{{ reply.user.avatar.url }}" alt="{{ reply.user.get_full_name }}">
                                 {% else %}
-                                <span>{{ review.user.get_short_name|first }}</span>
+                                <span>{{ reply.user.get_short_name|first }}</span>
                                 {% endif %}
                             </div>
                             <div class="review-meta">
                                 <div class="review-author-row">
-                                    <span class="review-author">{{ review.user.get_full_name }}</span>
-                                    {% if review.user.id in buyer_user_ids %}
+                                    <span class="review-author">{{ reply.user.get_full_name }}</span>
+                                    {% if reply.user.id in buyer_user_ids %}
                                     <span class="buyer-tag">
                                         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                                             <polyline points="20 6 9 17 4 12"/>
@@ -472,137 +323,57 @@
                                     </span>
                                     {% endif %}
                                 </div>
-                                <span class="review-date">{{ review.created_at|jalali_date }}</span>
+                                <span class="review-date">{{ reply.created_at|jalali_date }}</span>
                             </div>
                         </div>
-                        <div class="review-body">{{ review.body|linebreaksbr }}</div>
+                        <div class="review-body">{{ reply.body|linebreaksbr }}</div>
                         <div class="review-actions">
                             {% if user.is_authenticated %}
-                            <button class="review-action-btn review-like-btn {% if review.id in user_liked_reviews %}liked{% endif %}"
-                                    data-review-id="{{ review.id }}"
-                                    data-url="{% url 'products:toggle_review_like' review_id=review.id %}">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if review.id in user_liked_reviews %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <button class="review-action-btn review-like-btn {% if reply.id in user_liked_reviews %}liked{% endif %}"
+                                    data-review-id="{{ reply.id }}"
+                                    data-url="{% url 'products:toggle_review_like' review_id=reply.id %}">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if reply.id in user_liked_reviews %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                                 </svg>
-                                <span class="like-count">{{ review.total_likes|persian_digits }}</span>
+                                <span class="like-count">{{ reply.total_likes|persian_digits }}</span>
                             </button>
                             {% else %}
                             <span class="review-action-btn review-like-static">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
                                 </svg>
-                                <span class="like-count">{{ review.total_likes|persian_digits }}</span>
+                                <span class="like-count">{{ reply.total_likes|persian_digits }}</span>
                             </span>
                             {% endif %}
-
-                            {% if user.is_authenticated %}
-                            <button class="review-action-btn review-reply-toggle" data-review-id="{{ review.id }}">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <polyline points="15 10 20 15 15 20"/>
-                                    <path d="M4 4v7a4 4 0 0 0 4 4h12"/>
-                                </svg>
-                                پاسخ
-                            </button>
-                            {% endif %}
                         </div>
-
-                        <!-- Reply form. -->
-                        {% if user.is_authenticated %}
-                        <div class="reply-form-container" id="reply-form-{{ review.id }}" style="display: none;">
-                            <form action="{% url 'products:add_review' slug=perfume.slug %}" method="post" class="reply-form">
-                                {% csrf_token %}
-                                <input type="hidden" name="parent_id" value="{{ review.id }}">
-                                <textarea name="body" rows="3" placeholder="پاسخ شما..." maxlength="1000" required class="review-textarea reply-textarea"></textarea>
-                                <div class="reply-form-actions">
-                                    <button type="submit" class="btn btn-sm btn-primary">
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                            <line x1="22" y1="2" x2="11" y2="13"/>
-                                            <polygon points="22 2 15 22 11 13 2 9 22 2"/>
-                                        </svg>
-                                        ارسال پاسخ
-                                    </button>
-                                    <button type="button" class="btn btn-sm btn-ghost reply-cancel" data-review-id="{{ review.id }}">انصراف</button>
-                                </div>
-                            </form>
-                        </div>
-                        {% endif %}
-
-                        <!-- Replies. -->
-                        {% for reply in review.replies.all %}
-                        {% if reply.is_approved %}
-                        <div class="review-reply">
-                            <div class="review-header">
-                                <div class="review-avatar review-avatar-sm">
-                                    {% if reply.user.avatar %}
-                                    <img src="{{ reply.user.avatar.url }}" alt="{{ reply.user.get_full_name }}">
-                                    {% else %}
-                                    <span>{{ reply.user.get_short_name|first }}</span>
-                                    {% endif %}
-                                </div>
-                                <div class="review-meta">
-                                    <div class="review-author-row">
-                                        <span class="review-author">{{ reply.user.get_full_name }}</span>
-                                        {% if reply.user.id in buyer_user_ids %}
-                                        <span class="buyer-tag">
-                                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                                                <polyline points="20 6 9 17 4 12"/>
-                                            </svg>
-                                            خریدار
-                                        </span>
-                                        {% endif %}
-                                    </div>
-                                    <span class="review-date">{{ reply.created_at|jalali_date }}</span>
-                                </div>
-                            </div>
-                            <div class="review-body">{{ reply.body|linebreaksbr }}</div>
-                            <div class="review-actions">
-                                {% if user.is_authenticated %}
-                                <button class="review-action-btn review-like-btn {% if reply.id in user_liked_reviews %}liked{% endif %}"
-                                        data-review-id="{{ reply.id }}"
-                                        data-url="{% url 'products:toggle_review_like' review_id=reply.id %}">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="{% if reply.id in user_liked_reviews %}currentColor{% else %}none{% endif %}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
-                                    </svg>
-                                    <span class="like-count">{{ reply.total_likes|persian_digits }}</span>
-                                </button>
-                                {% else %}
-                                <span class="review-action-btn review-like-static">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                        <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>
-                                    </svg>
-                                    <span class="like-count">{{ reply.total_likes|persian_digits }}</span>
-                                </span>
-                                {% endif %}
-                            </div>
-                        </div>
-                        {% endif %}
-                        {% endfor %}
                     </div>
+                    {% endif %}
                     {% endfor %}
                 </div>
-                {% if reviews.has_other_pages %}
-                <nav class="reviews-pagination" aria-label="صفحه‌بندی نظرات">
-                    {% if reviews.has_previous %}
-                    <a class="btn btn-outline" href="?reviews_page={{ reviews.previous_page_number }}#tab-reviews">نظرات قبلی</a>
-                    {% endif %}
-                    <span>صفحه {{ reviews.number|persian_digits }} از {{ reviews.paginator.num_pages|persian_digits }}</span>
-                    {% if reviews.has_next %}
-                    <a class="btn btn-outline" href="?reviews_page={{ reviews.next_page_number }}#tab-reviews">نظرات بعدی</a>
-                    {% endif %}
-                </nav>
-                {% endif %}
-                {% else %}
-                <div class="reviews-empty">
-                    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--gray-300)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                    </svg>
-                    <p>هنوز نظری برای این محصول ثبت نشده است.</p>
-                    <p class="reviews-empty-sub">اولین نفری باشید که نظر می‌دهد!</p>
-                </div>
-                {% endif %}
+                {% endfor %}
             </div>
+            {% if reviews.has_other_pages %}
+            <nav class="reviews-pagination" aria-label="صفحه‌بندی نظرات">
+                {% if reviews.has_previous %}
+                <a class="btn btn-outline" href="?reviews_page={{ reviews.previous_page_number }}#reviews">نظرات قبلی</a>
+                {% endif %}
+                <span>صفحه {{ reviews.number|persian_digits }} از {{ reviews.paginator.num_pages|persian_digits }}</span>
+                {% if reviews.has_next %}
+                <a class="btn btn-outline" href="?reviews_page={{ reviews.next_page_number }}#reviews">نظرات بعدی</a>
+                {% endif %}
+            </nav>
+            {% endif %}
+            {% else %}
+            <div class="reviews-empty">
+                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="var(--gray-300)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                </svg>
+                <p>هنوز نظری برای این محصول ثبت نشده است.</p>
+                <p class="reviews-empty-sub">اولین نفری باشید که نظر می‌دهد!</p>
+            </div>
+            {% endif %}
         </div>
-    </div>
+    </section>
 
     <!-- Related Products -->
     {% if related_perfumes %}
@@ -621,22 +392,8 @@
 {% endblock %}
 
 {% block extra_js %}
+<script src="{% static 'js/fragrance_chart.js' %}" defer></script>
 <script>
-// Tabs
-document.querySelectorAll('.tab-btn').forEach(btn => {
-    btn.addEventListener('click', function() {
-        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-        this.classList.add('active');
-        document.getElementById('tab-' + this.dataset.tab).classList.add('active');
-    });
-});
-
-if (new URLSearchParams(window.location.search).has('reviews_page')) {
-    const reviewsTab = document.querySelector('.tab-btn[data-tab="reviews"]');
-    if (reviewsTab) reviewsTab.click();
-}
-
 // Variant selection
 const addCartBtn = document.getElementById('btn-add-cart');
 const qtySelector = document.getElementById('quantity-selector');

@@ -1,0 +1,103 @@
+{% load product_tags l10n %}
+<section class="fragrance-profile" id="fragrance-profile" aria-label="مشخصات رایحه عطر">
+    <div class="fragrance-panel fragrance-scent-panel">
+        <div class="fragrance-scent-card">
+            {% include 'products/_profile_heading.html' with heading="رایحه عطر" icon="scent" only %}
+            {% if product_profile.scents %}
+            <ul class="fragrance-scent-list" aria-label="رایحه‌های ثبت‌شده">
+                {% for scent in product_profile.scents %}
+                <li class="fragrance-scent-row{% if not scent.percent %} is-empty{% endif %}" style="--scent-color: {{ scent.color }}; --scent-ink: {{ scent.text_color }}; --scent-percent: {% if scent.has_percent %}{{ scent.percent|unlocalize }}{% else %}0{% endif %}%;">
+                    <span class="fragrance-scent-bar" aria-hidden="true"></span>
+                    <span class="fragrance-scent-label"><bdi>{{ scent.name }}</bdi></span>
+                    <span class="fragrance-sr-only">{% if scent.has_percent %}{{ scent.percent|persian_digits }}٪{% else %}درصد تعیین نشده{% endif %}</span>
+                    <svg class="fragrance-scent-leaf" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M20 4c-8 0-15 2-16 9-.7 5 3 8 7 8 6 0 9-6 9-17zM3 22c3-5 7-9 13-13"/>
+                    </svg>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="fragrance-empty">رایحه‌ای برای این عطر ثبت نشده است.</p>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="fragrance-panel fragrance-details-panel">
+        <section class="fragrance-attribute fragrance-seasons">
+            {% include 'products/_profile_heading.html' with heading="فصل عطر" icon="season" only %}
+            {% if product_profile.seasons %}
+            <div class="fragrance-season-grid">
+                {% for season in product_profile.seasons %}
+                <div class="fragrance-season {% if season.selected %}is-selected{% endif %}" data-tone="{{ season.tone }}">
+                    {% if season.selected %}
+                    <span class="fragrance-season-check" aria-hidden="true">✓</span>
+                    {% endif %}
+                    {% if season.icon %}
+                    <img class="fragrance-season-icon" src="{{ season.icon.url }}" alt="">
+                    {% else %}
+                    <svg class="fragrance-season-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="24" cy="24" r="21"/>
+                        {% if season.tone == 'spring' %}
+                        <path d="M33 12c-11 0-18 5-18 14a9 9 0 0 0 9 9c9 0 13-9 9-23zM17 34c2-7 6-12 12-17"/>
+                        {% elif season.tone == 'summer' %}
+                        <circle cx="24" cy="24" r="8"/><path d="M24 7v5m0 24v5M7 24h5m24 0h5M12 12l4 4m16 16 4 4M12 36l4-4m16-16 4-4"/>
+                        {% elif season.tone == 'autumn' %}
+                        <path d="M24 20c-5-8-12-3-8 3-8 1-7 8 0 9 0 7 7 8 10 2 6 5 12-1 7-6 6-5 2-11-4-9 1-7-6-9-5 1z"/><circle cx="24" cy="27" r="3"/>
+                        {% elif season.tone == 'winter' %}
+                        <path d="M24 7v34M9 15l30 18M9 33l30-18M19 11l5 4 5-4m-10 26 5-4 5 4M10 20l6-2-1-6m18 24-1-6 6-2M10 28l6 2-1 6m18-24-1 6 6 2"/>
+                        {% else %}
+                        <path d="M24 12c-7 6-12 12-12 18a12 12 0 0 0 24 0c0-6-5-12-12-18z"/>
+                        {% endif %}
+                    </svg>
+                    {% endif %}
+                    <span class="fragrance-season-name">{{ season.name }}</span>
+                    <span class="fragrance-season-value">
+                        {% if season.has_percent %}{{ season.percent|persian_digits }}٪
+                        {% else %}<span aria-hidden="true">—</span><span class="fragrance-sr-only">{% if season.selected %}درصد تعیین نشده{% else %}ثبت نشده{% endif %}</span>{% endif %}
+                    </span>
+                    <span class="fragrance-season-track" aria-hidden="true" style="--season-percent: {% if season.has_percent %}{{ season.percent|unlocalize }}{% else %}0{% endif %}%"><span></span></span>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="fragrance-empty">فصل مناسبی برای این عطر ثبت نشده است.</p>
+            {% endif %}
+        </section>
+
+        <section class="fragrance-attribute fragrance-taste">
+            {% include 'products/_profile_heading.html' with heading="طعم عطر" icon="taste" only %}
+            {% if product_profile.tastes %}
+                {% include 'products/_profile_gauges.html' with options=product_profile.tastes only %}
+            {% else %}
+                <p class="fragrance-empty">طعم این عطر ثبت نشده است.</p>
+            {% endif %}
+        </section>
+
+        <section class="fragrance-attribute fragrance-nature">
+            {% include 'products/_profile_heading.html' with heading="طبع عطر" icon="nature" only %}
+            {% if product_profile.natures %}
+                {% include 'products/_profile_gauges.html' with options=product_profile.natures only %}
+            {% else %}
+                <p class="fragrance-empty">طبع این عطر ثبت نشده است.</p>
+            {% endif %}
+        </section>
+
+        <section class="fragrance-attribute fragrance-gender">
+            {% include 'products/_profile_heading.html' with heading="جنسیت عطر" icon="gender" only %}
+            <div class="fragrance-gender-list">
+                <div class="fragrance-gender-item is-female">
+                    <span class="fragrance-gender-name">زنانه</span>
+                    <div class="fragrance-gender-circle" style="--gender-percent: {{ product_profile.female_percent }}%;">
+                        {% include 'products/_gender_water.html' with percent=product_profile.female_percent only %}
+                    </div>
+                </div>
+                <div class="fragrance-gender-item is-male">
+                    <span class="fragrance-gender-name">مردانه</span>
+                    <div class="fragrance-gender-circle" style="--gender-percent: {{ product_profile.male_percent }}%;">
+                        {% include 'products/_gender_water.html' with percent=product_profile.male_percent only %}
+                    </div>
+                </div>
+            </div>
+        </section>
+    </div>
+</section>

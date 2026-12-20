@@ -467,27 +467,24 @@ class PerfumeSpecsVolumeTests(TestCase):
         # There are no variants.
         self.assertEqual(self.perfume.specs_volume, 'ناموجود')
 
-    def test_specs_volume_rendered_in_product_detail_page(self):
+    def test_volume_rendered_in_variant_options(self):
 
-        # Check the volume in the product detail specifications.
+        # Volume is shown in the variant selector.
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=3, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=5, sku='CHANEL-100')
 
         response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
         self.assertEqual(response.status_code, 200)
-        content = response.content.decode('utf-8')
-        self.assertIn('<th>حجم</th>', content)
-        self.assertIn('<td>50 میلی لیتر</td>', content)
+        self.assertContains(response, '<span class="variant-size">۵۰ میلی‌لیتر</span>')
+        self.assertContains(response, '<span class="variant-size">۱۰۰ میلی‌لیتر</span>')
 
-    def test_specs_volume_rendered_as_unavailable_when_out_of_stock(self):
+    def test_variants_rendered_as_unavailable_when_out_of_stock(self):
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=0, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=0, sku='CHANEL-100')
 
         response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
         self.assertEqual(response.status_code, 200)
-        content = response.content.decode('utf-8')
-        self.assertIn('<th>حجم</th>', content)
-        self.assertIn('<td>ناموجود</td>', content)
+        self.assertContains(response, '<span class="variant-unavailable">ناموجود</span>', count=2)
 
 
 class ProductDetailInstallmentCardsTests(TestCase):

@@ -1,0 +1,7 @@
+{% load product_tags %}
+<span class="fragrance-gender-fill {% if percent == 0 %}is-empty{% elif percent == 100 %}is-full{% endif %}" aria-hidden="true">
+    <svg class="fragrance-water-wave" viewBox="0 0 240 24" preserveAspectRatio="none" focusable="false">
+        <path fill="currentColor" d="M0 12 C20 2 40 2 60 12 S100 22 120 12 S160 2 180 12 S220 22 240 12 L240 24 H0 Z"/>
+    </svg>
+</span>
+<strong dir="ltr">{{ percent|persian_digits }}٪</strong>

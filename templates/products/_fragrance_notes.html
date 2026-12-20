@@ -1,0 +1,37 @@
+<section class="detail-section fragrance-notes" id="fragrance-notes" aria-label="نوت‌های عطر">
+    {% for layer in note_layers %}
+    <div class="notes-section">
+        <h2 class="notes-title">
+            <svg class="note-header-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                {% if layer.key == 'top' %}
+                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+                <circle cx="12" cy="12" r="3"/>
+                {% elif layer.key == 'middle' %}
+                <path d="M12 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM6.5 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 13a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM12 17.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"/>
+                <circle cx="12" cy="10" r="2"/>
+                {% else %}
+                <path d="M12 3v18M5 7.5h14M3 12h18M6 16.5h12"/>
+                {% endif %}
+            </svg>
+            {{ layer.title }}
+        </h2>
+        <div class="notes-grid">
+            {% for note in layer.notes %}
+            <div class="note-item">
+                {% if note.image %}
+                <img src="{{ note.image.url }}" alt="{{ note.name }}" class="note-image" loading="lazy" decoding="async">
+                {% else %}
+                <div class="note-placeholder" aria-hidden="true">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.4 19 2c1 2 2 4.1 2 9 0 4.4-3.6 9-10 9z"/>
+                        <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+                    </svg>
+                </div>
+                {% endif %}
+                <span class="note-name">{{ note.name }}</span>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endfor %}
+</section>

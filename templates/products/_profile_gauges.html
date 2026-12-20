@@ -1,0 +1,15 @@
+{% load product_tags l10n %}
+<div class="fragrance-gauges">
+    {% for option in options %}
+    <div class="fragrance-gauge {% if option.selected %}is-selected{% endif %} {% if option.tone == 'other' %}is-custom{% endif %}" data-tone="{{ option.tone }}">
+        <div class="fragrance-gauge-dial">
+            <svg viewBox="0 0 110 60" aria-hidden="true">
+                <path class="fragrance-gauge-track" d="M 102 55 A 47 47 0 0 0 8 55"/>
+                {% if option.has_percent %}<path class="fragrance-gauge-arc" pathLength="100" style="stroke-dasharray: {{ option.percent|unlocalize }} 100" d="M 102 55 A 47 47 0 0 0 8 55"/>{% endif %}
+            </svg>
+            <span class="fragrance-gauge-name">{{ option.name }}</span>
+        </div>
+        <span class="fragrance-gauge-status">{% if option.has_percent %}{{ option.percent|persian_digits }}٪{% elif option.selected %}درصد تعیین نشده{% else %}ثبت نشده{% endif %}</span>
+    </div>
+    {% endfor %}
+</div>
