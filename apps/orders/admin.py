@@ -260,15 +260,24 @@ class OrderAdmin(admin.ModelAdmin):
             return redirect(change_url)
 
         items = list(order.items.select_related('variant').order_by('id'))
+        coupon = order.coupon if order.coupon_id else None
+
+        def calculate_coupon_discount(subtotal):
+            if coupon is not None:
+                # The coupon was already used for this order, so its availability
+                # for new purchases does not affect the recalculation.
+                return coupon.calculate_discount_for_subtotal(subtotal)
+            return min(order.coupon_discount, max(0, subtotal))
+
         error_message = ''
         shipping_cost = order.shipping_cost
-        coupon_discount = order.coupon_discount
+        coupon_discount = calculate_coupon_discount(sum(item.final_price for item in items))
         submitted_quantities = {item.pk: item.quantity for item in items}
 
         if request.method == 'POST':
             try:
                 shipping_cost = int(request.POST.get('shipping_cost', order.shipping_cost))
-                coupon_discount = int(request.POST.get('coupon_discount', order.coupon_discount))
+                coupon_discount = int(request.POST.get('coupon_discount', coupon_discount))
                 if shipping_cost < 0 or coupon_discount < 0:
                     raise ValueError('مقادیر مالی نمی‌توانند منفی باشند.')
 
@@ -385,6 +394,7 @@ class OrderAdmin(admin.ModelAdmin):
             'item_rows': item_rows,
             'shipping_cost': shipping_cost,
             'coupon_discount': coupon_discount,
+            'coupon': coupon,
             'error_message': error_message,
             'back_url': change_url,
             'opts': self.model._meta,

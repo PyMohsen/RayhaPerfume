@@ -553,6 +553,10 @@ class CouponCode(models.Model):
         """محاسبه مبلغ تخفیف"""
         if not self.is_valid:
             return 0
+        return self.calculate_discount_for_subtotal(total_amount)
+
+    def calculate_discount_for_subtotal(self, total_amount):
+        """Apply the coupon terms to a subtotal without checking availability."""
         if total_amount < self.min_order_amount:
             return 0
 
