@@ -590,6 +590,17 @@ document.addEventListener('DOMContentLoaded', function () {
     var couponForm = document.querySelector('.coupon-form');
     if (!couponForm) return;
 
+    couponForm.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        var couponInput = e.target.closest('#coupon-input');
+        if (!couponInput) return;
+        e.preventDefault();
+        var applyBtn = document.getElementById('apply-coupon-btn');
+        if (applyBtn && !applyBtn.disabled) {
+            applyBtn.click();
+        }
+    });
+
     couponForm.addEventListener('click', function (e) {
         var applyBtn = e.target.closest('#apply-coupon-btn');
         if (applyBtn) {
