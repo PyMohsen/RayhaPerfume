@@ -12,6 +12,16 @@
     {% if perfume.primary_image %}
     <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ perfume.primary_image.image.url }}">
     {% endif %}
+    <meta name="product_id" content="{{ product_meta.id }}">
+    <meta name="product_name" content="{{ product_meta.name }}">
+    {% if product_meta.price is not None %}
+    <meta name="product_price" content="{{ product_meta.price }}">
+    {% endif %}
+    {% if product_meta.old_price is not None %}
+    <meta name="product_old_price" content="{{ product_meta.old_price }}">
+    {% endif %}
+    <meta name="availability" content="{{ product_meta.availability }}">
+    <script type="application/ld+json">{{ product_schema_json }}</script>
 {% endblock %}
 
 {% block extra_css %}

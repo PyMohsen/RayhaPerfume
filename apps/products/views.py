@@ -1,6 +1,8 @@
+import json
 from urllib.parse import unquote
 from django.core.paginator import Paginator
 from django.http import JsonResponse
+from django.utils.safestring import mark_safe
 from django.db.models import (
     Q, Count, Exists, OuterRef, Prefetch,
     Subquery, F, ExpressionWrapper, IntegerField, Case, When, Value,
@@ -343,6 +345,73 @@ def product_detail_view(request, slug):
         perfume=perfume, is_approved=True,
     ).count()
 
+    # Build Torob-compatible product meta tags and JSON-LD Product schema.
+    default_variant = perfume.default_variant
+    is_in_stock = bool(default_variant and default_variant.is_available)
+    product_url = request.build_absolute_uri(perfume.get_absolute_url())
+    primary_image = perfume.primary_image
+    product_image_url = (
+        request.build_absolute_uri(primary_image.image.url) if primary_image else ''
+    )
+    product_meta_name = (
+        f'{perfume.name} حجم {default_variant.size} میلی لیتر'
+        if default_variant
+        else perfume.name
+    )
+    product_meta = {
+        'id': default_variant.sku if default_variant else str(perfume.pk),
+        'name': product_meta_name,
+        'availability': 'instock' if is_in_stock else 'outofstock',
+        'price': default_variant.final_price if default_variant else None,
+        'old_price': (
+            default_variant.price
+            if default_variant and default_variant.discount_percent > 0
+            else None
+        ),
+    }
+
+    schema_payload = {
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        'name': product_meta_name,
+        'description': perfume.seo_description,
+        'url': product_url,
+    }
+    if perfume.brand:
+        schema_payload['brand'] = {
+            '@type': 'Brand',
+            'name': perfume.brand,
+        }
+    if product_image_url:
+        schema_payload['image'] = [product_image_url]
+    if default_variant:
+        schema_payload['sku'] = default_variant.sku
+        schema_payload['additionalProperty'] = [
+            {
+                '@type': 'PropertyValue',
+                'name': 'حجم',
+                'value': f'{default_variant.size} میلی لیتر',
+            }
+        ]
+        schema_payload['offers'] = {
+            '@type': 'Offer',
+            'url': product_url,
+            'priceCurrency': 'IRT',
+            'price': default_variant.final_price,
+            'availability': (
+                'https://schema.org/InStock'
+                if is_in_stock
+                else 'https://schema.org/OutOfStock'
+            ),
+            'itemCondition': 'https://schema.org/NewCondition',
+        }
+    serialized_schema = json.dumps(schema_payload, ensure_ascii=False)
+    product_schema_json = mark_safe(
+        serialized_schema.replace('<', '\\u003c')
+        .replace('>', '\\u003e')
+        .replace('&', '\\u0026')
+    )
+
     context = {
         'perfume': perfume,
         'product_profile': build_product_profile(perfume),
@@ -353,6 +422,8 @@ def product_detail_view(request, slug):
         'reviews_count': reviews_count,
         'buyer_user_ids': buyer_user_ids,
         'user_liked_reviews': user_liked_reviews,
+        'product_meta': product_meta,
+        'product_schema_json': product_schema_json,
     }
     return render(request, 'products/product_detail.html', context)
 

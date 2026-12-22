@@ -526,3 +526,120 @@ class ProductDetailInstallmentCardsTests(TestCase):
         self.assertIn('id="torob-installment-card" aria-label="خرید اقساطی با ترب‌پی" style="display: none;"', content)
         self.assertIn('id="snapppay-installment-card"', content)
 
+
+class ProductDetailTorobMetaAndSchemaTests(TestCase):
+    """تست متاتگ‌های ترب و اسکیمای JSON-LD محصول در صفحه جزئیات"""
+
+    def setUp(self):
+        self.client = Client()
+        self.gender = Gender.objects.create(name='مردانه', slug='men-torob')
+        self.perfume = Perfume.objects.create(
+            name='ساواج',
+            name_en='Sauvage',
+            slug='sauvage-torob-test',
+            brand='دیور',
+            gender=self.gender,
+            is_active=True,
+        )
+
+    def _extract_json_ld(self, html):
+        import json
+        import re
+        match = re.search(
+            r'<script type="application/ld\+json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match, 'JSON-LD script tag not found')
+        return json.loads(match.group(1))
+
+    def test_meta_tags_and_schema_when_in_stock_with_discount(self):
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=4000000,
+            discount_percent=25,
+            stock=4,
+            sku='SAUVAGE-50',
+        )
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=100,
+            price=7000000,
+            stock=2,
+            sku='SAUVAGE-100',
+        )
+
+        response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+
+        self.assertIn('<meta name="product_id" content="SAUVAGE-50">', html)
+        self.assertIn('<meta name="product_name" content="ساواج حجم 50 میلی لیتر">', html)
+        self.assertIn('<meta name="product_price" content="3000000">', html)
+        self.assertIn('<meta name="product_old_price" content="4000000">', html)
+        self.assertIn('<meta name="availability" content="instock">', html)
+
+        schema = self._extract_json_ld(html)
+        self.assertEqual(schema['@type'], 'Product')
+        self.assertEqual(schema['name'], 'ساواج حجم 50 میلی لیتر')
+        self.assertEqual(schema['sku'], 'SAUVAGE-50')
+        self.assertEqual(schema['brand'], {'@type': 'Brand', 'name': 'دیور'})
+        self.assertEqual(
+            schema['additionalProperty'],
+            [{'@type': 'PropertyValue', 'name': 'حجم', 'value': '50 میلی لیتر'}],
+        )
+        self.assertEqual(schema['offers']['price'], 3000000)
+        self.assertEqual(schema['offers']['priceCurrency'], 'IRT')
+        self.assertEqual(schema['offers']['availability'], 'https://schema.org/InStock')
+
+    def test_meta_tags_and_schema_fall_back_to_100ml_when_50ml_out_of_stock(self):
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=4000000,
+            stock=0,
+            sku='SAUVAGE-50-OOS',
+        )
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=100,
+            price=7000000,
+            stock=3,
+            sku='SAUVAGE-100-IN',
+        )
+
+        response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+
+        self.assertIn('<meta name="product_id" content="SAUVAGE-100-IN">', html)
+        self.assertIn('<meta name="product_name" content="ساواج حجم 100 میلی لیتر">', html)
+        self.assertIn('<meta name="product_price" content="7000000">', html)
+        self.assertNotIn('name="product_old_price"', html)
+        self.assertIn('<meta name="availability" content="instock">', html)
+
+        schema = self._extract_json_ld(html)
+        self.assertEqual(schema['sku'], 'SAUVAGE-100-IN')
+        self.assertEqual(schema['offers']['price'], 7000000)
+        self.assertEqual(schema['offers']['availability'], 'https://schema.org/InStock')
+        self.assertEqual(schema['additionalProperty'][0]['value'], '100 میلی لیتر')
+
+    def test_meta_tags_and_schema_when_out_of_stock(self):
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=4000000,
+            stock=0,
+            sku='SAUVAGE-50-OOS',
+        )
+
+        response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+
+        self.assertIn('<meta name="availability" content="outofstock">', html)
+        schema = self._extract_json_ld(html)
+        self.assertEqual(schema['offers']['availability'], 'https://schema.org/OutOfStock')
+
+
