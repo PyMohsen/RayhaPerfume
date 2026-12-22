@@ -469,6 +469,47 @@
 .detail-section .product-description { overflow-wrap: anywhere; }
 .detail-section .product-description img { max-width: 100%; height: auto; }
 
+/* Specs table */
+.detail-section .specs-table-wrap {
+    overflow: hidden;
+    border: 1px solid #e1e2e7;
+    border-radius: var(--radius-xl);
+    background: var(--white);
+}
+
+.detail-section .specs-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.detail-section .specs-table tr {
+    border-bottom: 1px solid #e8e9ee;
+}
+
+.detail-section .specs-table tr:last-child {
+    border-bottom: none;
+}
+
+.detail-section .specs-table th {
+    width: clamp(110px, 24%, 200px);
+    padding: 13px 18px;
+    background: #f7f8fa;
+    color: #50525a;
+    font-size: var(--font-size-sm);
+    font-weight: 600;
+    text-align: right;
+    vertical-align: top;
+}
+
+.detail-section .specs-table td {
+    padding: 13px 18px;
+    background: #fcfcfd;
+    color: var(--gray-700);
+    font-size: var(--font-size-sm);
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+}
+
 /* Fragrance notes */
 .fragrance-notes .notes-section {
     margin-bottom: var(--space-8);
@@ -553,4 +594,6 @@
     .fragrance-notes .note-item { width: 100px; }
     .fragrance-notes .note-image { width: 80px; height: 80px; }
     .fragrance-notes .note-placeholder { width: 80px; height: 80px; }
+    .detail-section .specs-table th,
+    .detail-section .specs-table td { padding: 11px 12px; }
 }

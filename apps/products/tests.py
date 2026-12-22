@@ -486,6 +486,17 @@ class PerfumeSpecsVolumeTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<span class="variant-unavailable">ناموجود</span>', count=2)
 
+    def test_specs_table_rendered_with_volume_after_notes(self):
+        PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=3, sku='CHANEL-50')
+
+        response = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}))
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode('utf-8')
+        self.assertIn('id="specs"', html)
+        self.assertIn('<th>حجم</th>', html)
+        self.assertIn('<td>50 میلی لیتر</td>', html)
+        self.assertLess(html.index('id="specs"'), html.index('id="description"'))
+
 
 class ProductDetailInstallmentCardsTests(TestCase):
     """تست نمایش کارت‌های خرید اقساطی ترب‌پی و اسنپ‌پی در صفحه جزئیات محصول"""

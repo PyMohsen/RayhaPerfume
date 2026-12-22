@@ -176,6 +176,72 @@
         {% include 'products/_fragrance_notes.html' %}
     {% endif %}
 
+    <section class="detail-section" id="specs">
+        {% include 'products/_profile_heading.html' with heading="مشخصات عطر" icon="specs" only %}
+        <div class="specs-table-wrap">
+            <table class="specs-table">
+                <tbody>
+                    <tr>
+                        <th>نام عطر</th>
+                        <td>{{ perfume.name }}</td>
+                    </tr>
+                    <tr>
+                        <th>برند</th>
+                        <td>{{ perfume.brand }}</td>
+                    </tr>
+                    {% if perfume.nature %}
+                    <tr>
+                        <th>طبع</th>
+                        <td>{{ perfume.nature.name }}</td>
+                    </tr>
+                    {% endif %}
+                    {% if perfume.scent_families.all %}
+                    <tr>
+                        <th>گروه بویایی</th>
+                        <td>{% for sf in perfume.scent_families.all %}{{ sf.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
+                    </tr>
+                    {% endif %}
+                    {% if perfume.gender %}
+                    <tr>
+                        <th>مناسب</th>
+                        <td>{{ perfume.gender.name }}</td>
+                    </tr>
+                    {% endif %}
+                    <tr>
+                        <th>حجم</th>
+                        <td>{{ perfume.specs_volume }}</td>
+                    </tr>
+                    <tr>
+                        <th>ماندگاری</th>
+                        <td>{{ perfume.get_longevity_display }}</td>
+                    </tr>
+                    <tr>
+                        <th>پراکندگی</th>
+                        <td>{{ perfume.get_sillage_display }}</td>
+                    </tr>
+                    {% if perfume.top_notes %}
+                    <tr>
+                        <th>اسانس اولیه</th>
+                        <td>{% for pn in perfume.top_notes %}{{ pn.note.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
+                    </tr>
+                    {% endif %}
+                    {% if perfume.middle_notes %}
+                    <tr>
+                        <th>اسانس میانی</th>
+                        <td>{% for pn in perfume.middle_notes %}{{ pn.note.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
+                    </tr>
+                    {% endif %}
+                    {% if perfume.base_notes %}
+                    <tr>
+                        <th>اسانس پایانی</th>
+                        <td>{% for pn in perfume.base_notes %}{{ pn.note.name }}{% if not forloop.last %}، {% endif %}{% endfor %}</td>
+                    </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
     <section class="detail-section" id="description">
         {% include 'products/_profile_heading.html' with heading="توضیحات عطر" icon="description" only %}
         {% if perfume.description %}
