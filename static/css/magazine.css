@@ -6,6 +6,12 @@
 .magazine-page {
     padding-bottom: var(--space-16);
     direction: rtl;
+    overflow-x: clip;
+}
+
+.magazine-page .breadcrumb {
+    line-height: 1.9;
+    overflow-wrap: anywhere;
 }
 
 /* ---------- Hero Section ---------- */
@@ -327,22 +333,27 @@
 /* ---------- Article Card ---------- */
 .mag-main-layout {
     display: grid;
-    grid-template-columns: 1fr 330px;
+    grid-template-columns: minmax(0, 1fr) 330px;
     gap: var(--space-8);
     align-items: start;
 }
 
+.mag-main-layout > * {
+    min-width: 0;
+}
+
 .mag-articles-grid {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-6);
 }
 
 .mag-articles-grid--three {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .mag-card {
+    min-width: 0;
     background: var(--white);
     border: 1px solid rgba(74, 44, 90, 0.08);
     border-radius: 22px;
@@ -746,13 +757,17 @@
 
 .article-reading-layout {
     display: grid;
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: 300px minmax(0, 1fr);
     gap: var(--space-8);
     align-items: start;
 }
 
+.article-reading-layout > * {
+    min-width: 0;
+}
+
 .article-reading-layout--no-toc {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     max-width: 880px;
     margin: 0 auto;
 }
@@ -858,6 +873,8 @@
     padding: clamp(1.4rem, 3.5vw, 3rem);
     box-shadow: 0 10px 36px rgba(74, 44, 90, 0.04);
     min-width: 0;
+    max-width: 100%;
+    overflow-wrap: break-word;
 }
 
 .article-prose {
@@ -865,6 +882,8 @@
     font-size: 1.03rem;
     line-height: 2.05;
     word-wrap: break-word;
+    overflow-wrap: break-word;
+    min-width: 0;
 }
 
 .article-prose p {
@@ -1404,8 +1423,15 @@
     font-size: 0.9rem;
     color: var(--gray-700);
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
+    min-width: 0;
+}
+
+.article-sources-list li a,
+.article-sources-list li span {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .article-share-row {
@@ -1539,7 +1565,7 @@
     .mag-featured-grid,
     .mag-main-layout,
     .article-reading-layout {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .mag-sidebar,
@@ -1556,18 +1582,74 @@
     }
 
     .mag-articles-grid--three {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
 @media (max-width: 768px) {
+    .magazine-page {
+        overflow-x: hidden;
+    }
+
+    .article-header-card {
+        padding: 1.25rem;
+        border-radius: 20px;
+        margin: var(--space-2) 0 var(--space-6);
+    }
+
+    .article-excerpt {
+        padding-right: var(--space-3);
+        margin-bottom: var(--space-4);
+    }
+
+    .article-meta-bar {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-3);
+        padding-top: var(--space-4);
+    }
+
+    .article-meta-items {
+        gap: 10px 14px;
+    }
+
+    .article-action-pills {
+        flex-wrap: wrap;
+    }
+
+    .article-hero-figure {
+        border-radius: 18px;
+        margin-bottom: var(--space-6);
+    }
+
+    .article-paper {
+        padding: 1.25rem;
+        border-radius: 20px;
+    }
+
+    .article-prose {
+        font-size: 0.96rem;
+        line-height: 1.95;
+    }
+
+    .article-subcard {
+        padding: 1.25rem;
+        border-radius: 18px;
+        margin-top: var(--space-6);
+    }
+
+    .article-share-row {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
     .mag-articles-grid,
     .mag-articles-grid--three {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .editorial-media-text {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .editorial-media-text--image-left .editorial-media-text__media {
