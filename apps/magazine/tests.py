@@ -692,3 +692,18 @@ class MagazinePublicViewsSeoAndInteractionTests(TestCase):
         bm_page = self.client.get(reverse('magazine:bookmarks'))
         self.assertEqual(bm_page.status_code, 200)
         self.assertContains(bm_page, art.title)
+
+    def test_category_page_links_ignore_wsgi_script_url_prefix(self):
+        cat_url = self.category.get_absolute_url()
+        res = self.client.get(
+            cat_url,
+            SCRIPT_URL=cat_url,
+            REDIRECT_URL=cat_url,
+            SCRIPT_NAME=cat_url,
+        )
+        self.assertEqual(res.status_code, 200)
+        art = res.context['articles'][0]
+        html = res.content.decode('utf-8')
+        self.assertIn(f'href="{art.get_absolute_url()}"', html)
+        self.assertIn(f'href="{self.author.get_absolute_url()}"', html)
+        self.assertNotIn(f'{cat_url.rstrip("/")}/magazine/', html)

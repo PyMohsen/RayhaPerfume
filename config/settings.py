@@ -165,6 +165,10 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
+# Prevent Apache/LiteSpeed SCRIPT_URL/REDIRECT_URL mismatch on Persian URLs
+# from leaking the current path into Django's reverse() script prefix.
+FORCE_SCRIPT_NAME = os.getenv('FORCE_SCRIPT_NAME', '')
+
 # Database
 #
 # Test runs are always isolated from the developer's real environment: DB_* is
