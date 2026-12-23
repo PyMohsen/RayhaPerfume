@@ -499,20 +499,20 @@ class Perfume(models.Model):
     def specs_volume(self):
         """
         حجم برای نمایش در جدول مشخصات:
-        اگر واریانت ۵۰ میل موجود بود: 50 میلی لیتر
-        در غیر این‌صورت اگر ۱۰۰ میل موجود بود: 100 میلی لیتر
-        و اگر هیچ واریانتی موجود نبود: ناموجود
+        اگر هر دو حجم ۵۰ میل و ۱۰۰ میل موجود بود: 50 و 100 میلی لیتر
+        اگر فقط ۵۰ میل موجود بود: 50 میلی لیتر
+        اگر فقط ۱۰۰ میل موجود بود: 100 میلی لیتر
+        اگر هیچ‌کدام موجود نبود: ناموجود
         """
         variants = list(self.variants.all())
-        for v in variants:
-            if v.size == 50 and v.is_available:
-                return '50 میلی لیتر'
-        for v in variants:
-            if v.size == 100 and v.is_available:
-                return '100 میلی لیتر'
-        for v in variants:
-            if v.is_available:
-                return f'{v.size} میلی لیتر'
+        has_50 = any(v.size == 50 and v.is_available for v in variants)
+        has_100 = any(v.size == 100 and v.is_available for v in variants)
+        if has_50 and has_100:
+            return '50 و 100 میلی لیتر'
+        if has_50:
+            return '50 میلی لیتر'
+        if has_100:
+            return '100 میلی لیتر'
         return 'ناموجود'
 
     @property
