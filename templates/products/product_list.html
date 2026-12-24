@@ -5,6 +5,27 @@
 {% block title %}{% if active_chips %}عطر و ادکلن ({% for chip in active_chips %}{{ chip.label }}{% if not forloop.last %}، {% endif %}{% endfor %}){% elif search_query %}جستجو: {{ search_query }}{% else %}خرید عطر و ادکلن اصل - لیست محصولات{% endif %}{% endblock %}
 {% block meta_description %}{% if active_chips %}خرید آنلاین عطر و ادکلن اصل بر اساس فیلتر {% for chip in active_chips %}{{ chip.label }}{% if not forloop.last %}، {% endif %}{% endfor %} با ضمانت اصالت کالا و بهترین قیمت در فروشگاه عطر رایحا.{% elif search_query %}نتایج جستجو و خرید عطر {{ search_query }} با بهترین قیمت و ضمانت اصالت کالا در فروشگاه اینترنتی عطر رایحا.{% else %}فروشگاه آنلاین عطر رایحا؛ مشاهده و خرید انواع عطر و ادکلن اورجینال مردانه و زنانه، مقایسه قیمت و مشخصات با تضمین اصالت و ارسال سریع.{% endif %}{% endblock %}
 
+{% block extra_head %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta property="og:locale" content="fa_IR">
+    <meta property="og:title" content="{% if active_chips %}عطر و ادکلن ({% for chip in active_chips %}{{ chip.label }}{% if not forloop.last %}، {% endif %}{% endfor %}) | عطر رایحا{% elif search_query %}جستجو: {{ search_query }} | عطر رایحا{% else %}خرید عطر و ادکلن اصل - لیست محصولات | عطر رایحا{% endif %}">
+    <meta property="og:description" content="{% if active_chips %}خرید آنلاین عطر و ادکلن اصل بر اساس فیلتر {% for chip in active_chips %}{{ chip.label }}{% if not forloop.last %}، {% endif %}{% endfor %} با ضمانت اصالت کالا و بهترین قیمت در فروشگاه عطر رایحا.{% elif search_query %}نتایج جستجو و خرید عطر {{ search_query }} با بهترین قیمت و ضمانت اصالت کالا در فروشگاه اینترنتی عطر رایحا.{% else %}فروشگاه آنلاین عطر رایحا؛ مشاهده و خرید انواع عطر و ادکلن اورجینال مردانه و زنانه، مقایسه قیمت و مشخصات با تضمین اصالت و ارسال سریع.{% endif %}">
+    <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}{{ request.path }}">
+    {% if site_settings.logo %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ site_settings.logo.url }}">
+    <meta property="og:image:alt" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{{ site_settings.logo.url }}">
+    {% else %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/web-app-manifest-512x512.png' %}">
+    <meta property="og:image:alt" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/web-app-manifest-512x512.png' %}">
+    {% endif %}
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{% if active_chips %}عطر و ادکلن ({% for chip in active_chips %}{{ chip.label }}{% if not forloop.last %}، {% endif %}{% endfor %}) | عطر رایحا{% elif search_query %}جستجو: {{ search_query }} | عطر رایحا{% else %}خرید عطر و ادکلن اصل - لیست محصولات | عطر رایحا{% endif %}">
+    <meta name="twitter:description" content="{% if active_chips %}خرید آنلاین عطر و ادکلن اصل بر اساس فیلتر {% for chip in active_chips %}{{ chip.label }}{% if not forloop.last %}، {% endif %}{% endfor %} با ضمانت اصالت کالا و بهترین قیمت در فروشگاه عطر رایحا.{% elif search_query %}نتایج جستجو و خرید عطر {{ search_query }} با بهترین قیمت و ضمانت اصالت کالا در فروشگاه اینترنتی عطر رایحا.{% else %}فروشگاه آنلاین عطر رایحا؛ مشاهده و خرید انواع عطر و ادکلن اورجینال مردانه و زنانه، مقایسه قیمت و مشخصات با تضمین اصالت و ارسال سریع.{% endif %}">
+{% endblock %}
+
 {% block content %}
 <div class="container">
     <div class="breadcrumb">

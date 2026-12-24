@@ -4,6 +4,30 @@
 
 {% block title %}خرید عطر و ادکلن اصل{% endblock %}
 {% block meta_description %}فروشگاه اینترنتی عطر رایحا، مرجع تخصصی خرید انواع عطر و ادکلن اصل مردانه و زنانه، دکانت و تستر اورجینال با ضمانت اصالت کالا و ارسال سریع به سراسر کشور.{% endblock %}
+{% block extra_head %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta property="og:locale" content="fa_IR">
+    <meta property="og:title" content="{{ site_settings.meta_title|default:'خرید عطر و ادکلن اصل | فروشگاه عطر رایحا' }}">
+    <meta property="og:description" content="{{ site_settings.meta_description|default:'فروشگاه اینترنتی عطر رایحا، مرجع تخصصی خرید انواع عطر و ادکلن اصل مردانه و زنانه، دکانت و تستر اورجینال با ضمانت اصالت کالا و ارسال سریع به سراسر کشور.' }}">
+    <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}{% url 'core:home' %}">
+    {% if sliders and sliders.first.image %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ sliders.first.image.url }}">
+    <meta property="og:image:alt" content="{{ sliders.first.title|default:'فروشگاه عطر رایحا' }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{{ sliders.first.image.url }}">
+    {% elif site_settings.logo %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ site_settings.logo.url }}">
+    <meta property="og:image:alt" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{{ site_settings.logo.url }}">
+    {% else %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/web-app-manifest-512x512.png' %}">
+    <meta property="og:image:alt" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/web-app-manifest-512x512.png' %}">
+    {% endif %}
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ site_settings.meta_title|default:'خرید عطر و ادکلن اصل | فروشگاه عطر رایحا' }}">
+    <meta name="twitter:description" content="{{ site_settings.meta_description|default:'فروشگاه اینترنتی عطر رایحا، مرجع تخصصی خرید انواع عطر و ادکلن اصل مردانه و زنانه، دکانت و تستر اورجینال با ضمانت اصالت کالا و ارسال سریع به سراسر کشور.' }}">
+{% endblock %}
 {% block extra_css %}
 {% if latest_magazine_articles %}
 <link rel="stylesheet" href="{% static 'css/magazine.css' %}">

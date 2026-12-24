@@ -9,9 +9,33 @@
     <meta property="og:title" content="{{ perfume.name }} - خرید عطر اصل {{ perfume.brand }}">
     <meta property="og:description" content="{{ perfume.seo_description }}">
     <meta property="og:type" content="product">
+    <meta property="og:site_name" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
+    <meta property="og:locale" content="fa_IR">
+    <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}{{ perfume.get_absolute_url }}">
     {% if perfume.primary_image %}
     <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ perfume.primary_image.image.url }}">
+    <meta property="og:image:alt" content="{{ perfume.primary_image.alt_text|default:perfume.name }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{{ perfume.primary_image.image.url }}">
+    {% elif site_settings.logo %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ site_settings.logo.url }}">
+    <meta property="og:image:alt" content="{{ perfume.name }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{{ site_settings.logo.url }}">
+    {% else %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/web-app-manifest-512x512.png' %}">
+    <meta property="og:image:alt" content="{{ perfume.name }}">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{% static 'images/web-app-manifest-512x512.png' %}">
     {% endif %}
+    {% if perfume.brand %}
+    <meta property="product:brand" content="{{ perfume.brand }}">
+    {% endif %}
+    {% if product_meta.price is not None %}
+    <meta property="product:price:amount" content="{{ product_meta.price }}">
+    <meta property="product:price:currency" content="IRT">
+    {% endif %}
+    <meta property="product:availability" content="{% if product_meta.availability == 'instock' %}in stock{% else %}out of stock{% endif %}">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ perfume.name }} - خرید عطر اصل {{ perfume.brand }}">
+    <meta name="twitter:description" content="{{ perfume.seo_description }}">
     <meta name="product_id" content="{{ product_meta.id }}">
     <meta name="product_name" content="{{ product_meta.name }}">
     {% if product_meta.price is not None %}
