@@ -19,6 +19,7 @@ from .models import (
     Review, ReviewLike,
 )
 from .presentation import build_note_layers, build_product_profile
+from .search import search_perfumes, search_perfume_ids
 from apps.orders.models import Order
 from apps.orders.eitaayar import notify_admin_new_review
 
@@ -104,6 +105,7 @@ def product_list_view(request):
     selected_seasons = get_filter_list(request, 'season')
     selected_scent_families = get_filter_list(request, 'scent_family')
     search_query = request.GET.get('q', '').strip()
+    has_explicit_sort = 'sort' in request.GET and request.GET.get('sort') not in ('', 'relevance')
     sort = request.GET.get('sort', 'newest')
     only_available = request.GET.get('available') in ['1', 'true', 'on']
     only_discount = request.GET.get('discount') in ['1', 'true', 'on']
@@ -125,76 +127,88 @@ def product_list_view(request):
     if selected_scent_families:
         perfumes = perfumes.filter(scent_families__slug__in=selected_scent_families)
 
-    if search_query:
-        perfumes = perfumes.filter(
-            build_fuzzy_q(search_query, ['name', 'brand', 'description'])
-        )
-
     if only_available:
         perfumes = perfumes.filter(variants__stock__gt=0)
 
     if only_discount:
         perfumes = perfumes.filter(variants__discount_percent__gt=0)
 
-    # Check whether any variant has stock above zero.
-    has_stock = PerfumeVariant.objects.filter(
-        perfume=OuterRef('pk'),
-        stock__gt=0,
-    )
-    perfumes = perfumes.annotate(
-        is_in_stock=Case(
-            When(Exists(has_stock), then=Value(1)),
-            default=Value(0),
-            output_field=IntegerField(),
+    if search_query and not has_explicit_sort:
+        perfumes_for_pagination, _ = search_perfumes(
+            perfumes,
+            search_query,
+            include_description=True,
+            sort_by_relevance=True,
         )
-    )
+    else:
+        if search_query:
+            matched_ids = search_perfume_ids(
+                perfumes,
+                search_query,
+                include_description=True,
+            )
+            perfumes = perfumes.filter(pk__in=matched_ids)
 
-    # Place available products before unavailable products.
-    if sort in ('price_low', 'price_high'):
-        effective_price = Case(
-            When(
-                discount_percent__gt=0,
-                then=ExpressionWrapper(
-                    F('price') - (F('price') * F('discount_percent') / 100),
-                    output_field=IntegerField()
-                )
-            ),
-            default=F('price'),
-            output_field=IntegerField()
-        )
-        v50_price = PerfumeVariant.objects.filter(
+        # Check whether any variant has stock above zero.
+        has_stock = PerfumeVariant.objects.filter(
             perfume=OuterRef('pk'),
-            size=50
-        ).annotate(eff_price=effective_price).values('eff_price')[:1]
-
-        fallback_price = PerfumeVariant.objects.filter(
-            perfume=OuterRef('pk')
-        ).order_by('size').annotate(eff_price=effective_price).values('eff_price')[:1]
-
+            stock__gt=0,
+        )
         perfumes = perfumes.annotate(
-            sort_price=Coalesce(
-                Subquery(v50_price),
-                Subquery(fallback_price),
-                Value(0),
+            is_in_stock=Case(
+                When(Exists(has_stock), then=Value(1)),
+                default=Value(0),
+                output_field=IntegerField(),
             )
         )
-        if sort == 'price_low':
-            perfumes = perfumes.order_by('-is_in_stock', 'sort_price', '-created_at')
-        else:
-            perfumes = perfumes.order_by('-is_in_stock', '-sort_price', '-created_at')
-    elif sort == 'popular':
-        perfumes = perfumes.order_by('-is_in_stock', '-views_count', '-created_at')
-    elif sort == 'oldest':
-        perfumes = perfumes.order_by('-is_in_stock', 'created_at')
-    else:  # newest
-        perfumes = perfumes.order_by('-is_in_stock', '-created_at')
 
-    perfumes = perfumes.distinct()
+        # Place available products before unavailable products.
+        if sort in ('price_low', 'price_high'):
+            effective_price = Case(
+                When(
+                    discount_percent__gt=0,
+                    then=ExpressionWrapper(
+                        F('price') - (F('price') * F('discount_percent') / 100),
+                        output_field=IntegerField()
+                    )
+                ),
+                default=F('price'),
+                output_field=IntegerField()
+            )
+            v50_price = PerfumeVariant.objects.filter(
+                perfume=OuterRef('pk'),
+                size=50
+            ).annotate(eff_price=effective_price).values('eff_price')[:1]
+
+            fallback_price = PerfumeVariant.objects.filter(
+                perfume=OuterRef('pk')
+            ).order_by('size').annotate(eff_price=effective_price).values('eff_price')[:1]
+
+            perfumes = perfumes.annotate(
+                sort_price=Coalesce(
+                    Subquery(v50_price),
+                    Subquery(fallback_price),
+                    Value(0),
+                )
+            )
+            if sort == 'price_low':
+                perfumes = perfumes.order_by('-is_in_stock', 'sort_price', '-created_at')
+            else:
+                perfumes = perfumes.order_by('-is_in_stock', '-sort_price', '-created_at')
+        elif sort == 'popular':
+            perfumes = perfumes.order_by('-is_in_stock', '-views_count', '-created_at')
+        elif sort == 'oldest':
+            perfumes = perfumes.order_by('-is_in_stock', 'created_at')
+        else:  # newest
+            perfumes = perfumes.order_by('-is_in_stock', '-created_at')
+
+        perfumes_for_pagination = perfumes.distinct()
+
     # Count filtered results before pagination.
 
     # Show 12 products per page.
     per_page = 12
-    paginator = Paginator(perfumes, per_page)
+    paginator = Paginator(perfumes_for_pagination, per_page)
     total_count = paginator.count
     page_number = request.GET.get('page', 1)
     page_obj = paginator.get_page(page_number)
@@ -447,25 +461,20 @@ def products_by_taste_view(request, slug):
 
 
 def search_view(request):
-    """جستجوی محصولات"""
-    query = request.GET.get('q', '')
-    perfumes = Perfume.objects.none()
+    """جستجوی هوشمند محصولات"""
+    query = request.GET.get('q', '').strip()
+    perfumes = []
 
     if query:
-        has_stock = PerfumeVariant.objects.filter(
-            perfume=OuterRef('pk'),
-            stock__gt=0,
+        base_qs = Perfume.objects.filter(is_active=True).select_related(
+            'gender', 'nature'
+        ).prefetch_related('variants', 'images', 'seasons', 'tastes', 'scent_families')
+        perfumes, _ = search_perfumes(
+            base_qs,
+            query,
+            include_description=True,
+            sort_by_relevance=True,
         )
-        perfumes = Perfume.objects.filter(
-            build_fuzzy_q(query, ['name', 'brand', 'description']),
-            is_active=True,
-        ).annotate(
-            is_in_stock=Case(
-                When(Exists(has_stock), then=Value(1)),
-                default=Value(0),
-                output_field=IntegerField(),
-            )
-        ).prefetch_related('variants', 'images').order_by('-is_in_stock', '-created_at').distinct()
 
     context = {
         'perfumes': perfumes,
@@ -475,26 +484,25 @@ def search_view(request):
 
 
 def live_search_api(request):
-    """API جستجوی لحظه‌ای (Live Search) — بازگرداندن نتایج JSON"""
+    """API جستجوی لحظه‌ای (Live Search) — بازگرداندن نتایج رتبه‌بندی‌شده JSON"""
     query = request.GET.get('q', '').strip()
 
     if not query or len(query) < 2:
         return JsonResponse({'results': [], 'total': 0})
 
-    search_fields = [
-        'name', 'name_en', 'brand',
-        'perfume_notes__note__name', 'scents__name',
-    ]
-    fuzzy_q = build_fuzzy_q(query, search_fields)
-
-    perfumes = Perfume.objects.filter(
-        fuzzy_q,
-        is_active=True,
-    ).select_related(
+    base_qs = Perfume.objects.filter(is_active=True).select_related(
         'gender',
     ).prefetch_related(
         'variants', 'images',
-    ).distinct()[:8]
+    )
+
+    perfumes, total = search_perfumes(
+        base_qs,
+        query,
+        include_description=False,
+        sort_by_relevance=True,
+        limit=8,
+    )
 
     results = []
     for perfume in perfumes:
@@ -525,12 +533,6 @@ def live_search_api(request):
             'discount_percent': discount_percent,
             'is_available': perfume.is_available,
         })
-
-    # Count all results before limiting the displayed list.
-    total = Perfume.objects.filter(
-        fuzzy_q,
-        is_active=True,
-    ).distinct().count()
 
     return JsonResponse({
         'results': results,
