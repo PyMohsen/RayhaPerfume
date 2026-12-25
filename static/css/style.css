@@ -1834,6 +1834,15 @@ textarea.form-input {
     color: var(--accent);
 }
 
+.footer-contact a {
+    color: var(--gray-300);
+    transition: var(--transition-fast);
+}
+
+.footer-contact a:hover {
+    color: var(--accent);
+}
+
 .footer-bottom {
     border-top: 1px solid rgba(255,255,255,0.1);
     padding: var(--space-4) 0;
