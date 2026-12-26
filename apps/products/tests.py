@@ -432,12 +432,12 @@ class PerfumeSpecsVolumeTests(TestCase):
 
     def test_volume_when_both_50ml_and_100ml_in_stock(self):
 
-        # Both 50 ml and 100 ml are available. Return both.
+        # Both 50 ml and 100 ml are available. Return 50 ml.
         PerfumeVariant.objects.create(perfume=self.perfume, size=50, price=3000000, stock=5, sku='CHANEL-50')
         PerfumeVariant.objects.create(perfume=self.perfume, size=100, price=5000000, stock=10, sku='CHANEL-100')
 
-        self.assertEqual(self.perfume.specs_volume, '50 و 100 میلی لیتر')
-        self.assertEqual(self.perfume.volume_display, '50 و 100 میلی لیتر')
+        self.assertEqual(self.perfume.specs_volume, '50 میلی لیتر')
+        self.assertEqual(self.perfume.volume_display, '50 میلی لیتر')
 
     def test_volume_when_only_50ml_in_stock(self):
 
