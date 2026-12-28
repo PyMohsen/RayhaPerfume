@@ -36,13 +36,6 @@
     <link rel="stylesheet" href="{% static 'css/responsive.css' %}">
     
     {% block extra_css %}{% endblock %}
-    <!-- AdPix tag (ap.js) -->
-    <script>!function(s){s.ap=s.ap||function(){(s.ap.q=s.ap.q||[]).push(arguments)}}(window);</script>
-    <script async src="https://cdn.adpix.net/t.js?id=AP-5302333931&v=4"></script>
-    <script>
-    ap('init', { id: 'AP-5302333931', endpoint: 'https://collect.adpix.net' });
-    </script>
-    <!-- End AdPix tag -->
 </head>
 <body>
     {% include 'partials/_header.html' %}
