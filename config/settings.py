@@ -303,6 +303,17 @@ TOROBPAY_CLIENT_SECRET = os.getenv('TOROBPAY_CLIENT_SECRET', '').strip()
 TOROBPAY_USERNAME = os.getenv('TOROBPAY_USERNAME', '').strip()
 TOROBPAY_PASSWORD = os.getenv('TOROBPAY_PASSWORD', '').strip()
 
+# Torob Product API v3 settings (Ed25519 public key from Torob docs).
+TOROB_API_VERIFY_TOKEN = _env_bool('TOROB_API_VERIFY_TOKEN', True)
+TOROB_API_PUBLIC_KEY = os.getenv(
+    'TOROB_API_PUBLIC_KEY',
+    (
+        '-----BEGIN PUBLIC KEY-----\n'
+        'MCowBQYDK2VwAyEAt6Mu4T0pBORY11W+QeM35UsmLO3vsf+6yKpFDEImFk0=\n'
+        '-----END PUBLIC KEY-----'
+    ),
+).replace('\\n', '\n').strip()
+
 # SnappPay CPG credentials (leave empty to keep SnappPay unavailable).
 SNAPPPAY_BASE_URL = os.getenv('SNAPPPAY_BASE_URL', '').strip().rstrip('/')
 SNAPPPAY_CLIENT_ID = os.getenv('SNAPPPAY_CLIENT_ID', '').strip()
