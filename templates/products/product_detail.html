@@ -11,7 +11,7 @@
     <meta property="og:type" content="product">
     <meta property="og:site_name" content="{{ site_settings.site_name|default:'عطر رایحا' }}">
     <meta property="og:locale" content="fa_IR">
-    <meta property="og:url" content="{{ request.scheme }}://{{ request.get_host }}{{ perfume.get_absolute_url }}">
+    <meta property="og:url" content="{{ product_url }}">
     {% if perfume.primary_image %}
     <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ perfume.primary_image.image.url }}">
     <meta property="og:image:alt" content="{{ perfume.primary_image.alt_text|default:perfume.name }}">
@@ -111,7 +111,7 @@
                 {% endif %}
             </p>
 
-            {% with default_var=perfume.default_variant %}
+            {% with default_var=selected_variant %}
             <!-- Variants / Price -->
             <div class="product-variants" id="product-variants">
                 {% if perfume.variants.all %}
@@ -233,7 +233,7 @@
                     {% endif %}
                     <tr>
                         <th>حجم</th>
-                        <td>{{ perfume.specs_volume }}</td>
+                        <td>{{ selected_volume_display }}</td>
                     </tr>
                     <tr>
                         <th>ماندگاری</th>

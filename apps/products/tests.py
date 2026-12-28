@@ -662,4 +662,179 @@ class ProductDetailTorobMetaAndSchemaTests(TestCase):
         schema = self._extract_json_ld(html)
         self.assertEqual(schema['offers']['availability'], 'https://schema.org/OutOfStock')
 
+    def test_size_query_param_renders_independent_50ml_and_100ml_records(self):
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=4000000,
+            discount_percent=10,
+            stock=0,
+            sku='SAUVAGE-50',
+        )
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=100,
+            price=7000000,
+            stock=3,
+            sku='SAUVAGE-100',
+        )
+
+        # ?size=50 shows the 50ml variant even though it is out of stock.
+        resp_50 = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}) + '?size=50')
+        self.assertEqual(resp_50.status_code, 200)
+        html_50 = resp_50.content.decode('utf-8')
+        self.assertIn('<meta name="product_id" content="SAUVAGE-50">', html_50)
+        self.assertIn('<meta name="product_name" content="ساواج حجم 50 میلی لیتر">', html_50)
+        self.assertIn('<meta name="product_price" content="3600000">', html_50)
+        self.assertIn('<meta name="product_old_price" content="4000000">', html_50)
+        self.assertIn('<meta name="availability" content="outofstock">', html_50)
+        self.assertIn('<td>50 میلی لیتر</td>', html_50)
+        self.assertIn('?size=50">', html_50)
+        schema_50 = self._extract_json_ld(html_50)
+        self.assertEqual(schema_50['sku'], 'SAUVAGE-50')
+        self.assertEqual(schema_50['offers']['price'], 3600000)
+        self.assertEqual(schema_50['offers']['availability'], 'https://schema.org/OutOfStock')
+        self.assertTrue(schema_50['url'].endswith('?size=50'))
+
+        # ?size=100 shows the 100ml variant independently with its own price and SKU.
+        resp_100 = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}) + '?size=100')
+        self.assertEqual(resp_100.status_code, 200)
+        html_100 = resp_100.content.decode('utf-8')
+        self.assertIn('<meta name="product_id" content="SAUVAGE-100">', html_100)
+        self.assertIn('<meta name="product_name" content="ساواج حجم 100 میلی لیتر">', html_100)
+        self.assertIn('<meta name="product_price" content="7000000">', html_100)
+        self.assertNotIn('name="product_old_price"', html_100)
+        self.assertIn('<meta name="availability" content="instock">', html_100)
+        self.assertIn('<td>100 میلی لیتر</td>', html_100)
+        schema_100 = self._extract_json_ld(html_100)
+        self.assertEqual(schema_100['sku'], 'SAUVAGE-100')
+        self.assertEqual(schema_100['offers']['price'], 7000000)
+        self.assertEqual(schema_100['offers']['availability'], 'https://schema.org/InStock')
+        self.assertTrue(schema_100['url'].endswith('?size=100'))
+
+    def test_invalid_size_query_param_falls_back_to_default_variant(self):
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=4000000,
+            stock=0,
+            sku='SAUVAGE-50-OOS',
+        )
+        PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=100,
+            price=7000000,
+            stock=3,
+            sku='SAUVAGE-100-IN',
+        )
+
+        resp = self.client.get(reverse('products:detail', kwargs={'slug': self.perfume.slug}) + '?size=abc')
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertIn('<meta name="product_id" content="SAUVAGE-100-IN">', html)
+        schema = self._extract_json_ld(html)
+        self.assertFalse(schema['url'].endswith('?size=abc'))
+
+
+class TorobProductsApiTests(TestCase):
+    """تست API رسمی ترب برای ثبت مستقل هر حجم (۵۰ و ۱۰۰ میل)"""
+
+    def setUp(self):
+        self.client = Client()
+        self.gender = Gender.objects.create(name='مردانه', slug='men-torob-api')
+        self.perfume = Perfume.objects.create(
+            name='اونتوس',
+            name_en='Aventus',
+            slug='aventus-torob-api',
+            brand='کرید',
+            gender=self.gender,
+            is_active=True,
+        )
+        self.v50 = PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=50,
+            price=5000000,
+            discount_percent=20,
+            stock=4,
+            sku='AVENTUS-50',
+        )
+        self.v100 = PerfumeVariant.objects.create(
+            perfume=self.perfume,
+            size=100,
+            price=9000000,
+            discount_percent=0,
+            stock=0,
+            sku='AVENTUS-100',
+        )
+        inactive = Perfume.objects.create(
+            name='غیرفعال',
+            name_en='Inactive',
+            slug='inactive-torob-api',
+            brand='تست',
+            gender=self.gender,
+            is_active=False,
+        )
+        PerfumeVariant.objects.create(
+            perfume=inactive,
+            size=50,
+            price=1000000,
+            stock=10,
+            sku='INACTIVE-50',
+        )
+
+    def test_api_lists_each_volume_as_separate_record(self):
+        response = self.client.get(reverse('products:torob_api'))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+
+        self.assertEqual(data['count'], 2)
+        self.assertEqual(data['max_pages'], 1)
+        self.assertEqual(len(data['products']), 2)
+
+        by_sku = {item['page_unique']: item for item in data['products']}
+        self.assertIn('AVENTUS-50', by_sku)
+        self.assertIn('AVENTUS-100', by_sku)
+
+        p50 = by_sku['AVENTUS-50']
+        self.assertEqual(p50['title'], 'اونتوس حجم 50 میلی لیتر')
+        self.assertEqual(p50['current_price'], 4000000)
+        self.assertEqual(p50['old_price'], 5000000)
+        self.assertEqual(p50['availability'], 'instock')
+        self.assertTrue(p50['page_url'].endswith('/products/aventus-torob-api/?size=50'))
+        self.assertEqual(p50['spec']['حجم'], '50 میلی لیتر')
+
+        p100 = by_sku['AVENTUS-100']
+        self.assertEqual(p100['title'], 'اونتوس حجم 100 میلی لیتر')
+        self.assertEqual(p100['current_price'], 9000000)
+        self.assertEqual(p100['old_price'], 0)
+        self.assertEqual(p100['availability'], 'outofstock')
+        self.assertTrue(p100['page_url'].endswith('/products/aventus-torob-api/?size=100'))
+        self.assertEqual(p100['spec']['حجم'], '100 میلی لیتر')
+
+    def test_api_post_filter_by_page_unique(self):
+        import json
+        response = self.client.post(
+            reverse('products:torob_api'),
+            data=json.dumps({'page_unique': 'AVENTUS-100'}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['count'], 1)
+        self.assertEqual(data['products'][0]['page_unique'], 'AVENTUS-100')
+        self.assertEqual(data['products'][0]['current_price'], 9000000)
+
+    def test_api_post_filter_by_page_url(self):
+        import json
+        response = self.client.post(
+            reverse('products:torob_api'),
+            data=json.dumps({'page_url': 'http://testserver/products/aventus-torob-api/?size=50'}),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data['count'], 1)
+        self.assertEqual(data['products'][0]['page_unique'], 'AVENTUS-50')
+        self.assertEqual(data['products'][0]['current_price'], 4000000)
+
 

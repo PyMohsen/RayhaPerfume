@@ -1,5 +1,6 @@
 import json
-from urllib.parse import unquote
+import math
+from urllib.parse import parse_qs, unquote, urlparse
 from django.core.paginator import Paginator
 from django.http import JsonResponse
 from django.utils.safestring import mark_safe
@@ -11,7 +12,8 @@ from django.db.models.functions import Coalesce
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.contrib import messages
-from django.views.decorators.http import require_POST
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_http_methods, require_POST
 
 from .models import (
     Perfume, Gender, Season, Nature, Taste,
@@ -360,26 +362,46 @@ def product_detail_view(request, slug):
     ).count()
 
     # Build Torob-compatible product meta tags and JSON-LD Product schema.
-    default_variant = perfume.default_variant
-    is_in_stock = bool(default_variant and default_variant.is_available)
-    product_url = request.build_absolute_uri(perfume.get_absolute_url())
+    # Support independent URLs per volume via ?size=50 / ?size=100.
+    requested_size_raw = request.GET.get('size', '').strip()
+    requested_variant = None
+    if requested_size_raw.isdigit():
+        requested_size = int(requested_size_raw)
+        for v in perfume.variants.all():
+            if v.size == requested_size:
+                requested_variant = v
+                break
+
+    selected_variant = requested_variant or perfume.default_variant
+    is_in_stock = bool(selected_variant and selected_variant.is_available)
+    base_product_url = request.build_absolute_uri(perfume.get_absolute_url())
+    product_url = (
+        f'{base_product_url}?size={requested_variant.size}'
+        if requested_variant
+        else base_product_url
+    )
+    selected_volume_display = (
+        f'{requested_variant.size} میلی لیتر'
+        if requested_variant
+        else perfume.specs_volume
+    )
     primary_image = perfume.primary_image
     product_image_url = (
         request.build_absolute_uri(primary_image.image.url) if primary_image else ''
     )
     product_meta_name = (
-        f'{perfume.name} حجم {default_variant.size} میلی لیتر'
-        if default_variant
+        f'{perfume.name} حجم {selected_variant.size} میلی لیتر'
+        if selected_variant
         else perfume.name
     )
     product_meta = {
-        'id': default_variant.sku if default_variant else str(perfume.pk),
+        'id': selected_variant.sku if selected_variant else str(perfume.pk),
         'name': product_meta_name,
         'availability': 'instock' if is_in_stock else 'outofstock',
-        'price': default_variant.final_price if default_variant else None,
+        'price': selected_variant.final_price if selected_variant else None,
         'old_price': (
-            default_variant.price
-            if default_variant and default_variant.discount_percent > 0
+            selected_variant.price
+            if selected_variant and selected_variant.discount_percent > 0
             else None
         ),
     }
@@ -398,20 +420,20 @@ def product_detail_view(request, slug):
         }
     if product_image_url:
         schema_payload['image'] = [product_image_url]
-    if default_variant:
-        schema_payload['sku'] = default_variant.sku
+    if selected_variant:
+        schema_payload['sku'] = selected_variant.sku
         schema_payload['additionalProperty'] = [
             {
                 '@type': 'PropertyValue',
                 'name': 'حجم',
-                'value': f'{default_variant.size} میلی لیتر',
+                'value': f'{selected_variant.size} میلی لیتر',
             }
         ]
         schema_payload['offers'] = {
             '@type': 'Offer',
             'url': product_url,
             'priceCurrency': 'IRT',
-            'price': default_variant.final_price,
+            'price': selected_variant.final_price,
             'availability': (
                 'https://schema.org/InStock'
                 if is_in_stock
@@ -436,6 +458,9 @@ def product_detail_view(request, slug):
         'reviews_count': reviews_count,
         'buyer_user_ids': buyer_user_ids,
         'user_liked_reviews': user_liked_reviews,
+        'selected_variant': selected_variant,
+        'selected_volume_display': selected_volume_display,
+        'product_url': product_url,
         'product_meta': product_meta,
         'product_schema_json': product_schema_json,
     }
@@ -538,6 +563,125 @@ def live_search_api(request):
         'results': results,
         'total': total,
         'query': query,
+    })
+
+
+def _serialize_torob_variant(request, variant):
+    perfume = variant.perfume
+    base_url = request.build_absolute_uri(perfume.get_absolute_url())
+    primary_image = perfume.primary_image
+    image_links = [
+        request.build_absolute_uri(img.image.url)
+        for img in perfume.images.all()
+        if img.image
+    ]
+    primary_image_url = (
+        request.build_absolute_uri(primary_image.image.url)
+        if primary_image and primary_image.image
+        else (image_links[0] if image_links else '')
+    )
+
+    spec = {
+        'برند': perfume.brand,
+        'حجم': f'{variant.size} میلی لیتر',
+        'ماندگاری': perfume.get_longevity_display(),
+        'پراکندگی': perfume.get_sillage_display(),
+    }
+    if perfume.gender:
+        spec['جنسیت'] = perfume.gender.name
+    if perfume.nature:
+        spec['طبع'] = perfume.nature.name
+
+    return {
+        'title': f'{perfume.name} حجم {variant.size} میلی لیتر',
+        'page_unique': variant.sku,
+        'current_price': variant.final_price,
+        'old_price': variant.price if variant.discount_percent > 0 else 0,
+        'availability': 'instock' if variant.is_available else 'outofstock',
+        'category_name': perfume.gender.name if perfume.gender else 'عطر و ادکلن',
+        'image_link': primary_image_url,
+        'image_links': image_links,
+        'page_url': f'{base_url}?size={variant.size}',
+        'short_desc': perfume.seo_description,
+        'spec': spec,
+    }
+
+
+@csrf_exempt
+@require_http_methods(['GET', 'POST'])
+def torob_products_api(request):
+    """API رسمی ترب — ثبت هر حجم (۵۰ میل و ۱۰۰ میل) به‌عنوان رکورد مستقل با قیمت جداگانه."""
+    if request.method == 'POST':
+        try:
+            payload = json.loads(request.body.decode('utf-8') or '{}')
+        except (ValueError, UnicodeDecodeError):
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+    else:
+        payload = request.GET
+
+    variants_qs = PerfumeVariant.objects.filter(
+        perfume__is_active=True,
+    ).select_related(
+        'perfume', 'perfume__gender', 'perfume__nature',
+    ).prefetch_related(
+        'perfume__images',
+    )
+
+    page_unique = payload.get('page_unique')
+    page_uniques = payload.get('page_uniques')
+    page_url = payload.get('page_url')
+
+    if page_unique:
+        variants_qs = variants_qs.filter(sku=str(page_unique).strip())
+    elif page_uniques:
+        if isinstance(page_uniques, str):
+            uniques = [u.strip() for u in page_uniques.split(',') if u.strip()]
+        elif isinstance(page_uniques, list):
+            uniques = [str(u).strip() for u in page_uniques if str(u).strip()]
+        else:
+            uniques = []
+        variants_qs = variants_qs.filter(sku__in=uniques)
+    elif page_url:
+        parsed = urlparse(str(page_url).strip())
+        path_parts = [p for p in parsed.path.split('/') if p]
+        slug = unquote(path_parts[-1]) if path_parts else ''
+        size_values = parse_qs(parsed.query).get('size', [])
+        if slug:
+            variants_qs = variants_qs.filter(perfume__slug=slug)
+            if size_values and size_values[0].isdigit():
+                variants_qs = variants_qs.filter(size=int(size_values[0]))
+        else:
+            variants_qs = variants_qs.none()
+
+    sort = str(payload.get('sort', 'date_updated_desc')).strip()
+    if sort == 'date_added_desc':
+        variants_qs = variants_qs.order_by('-perfume__created_at', 'size', 'pk')
+    else:
+        variants_qs = variants_qs.order_by('-perfume__updated_at', 'size', 'pk')
+
+    total_count = variants_qs.count()
+    per_page = 100
+    max_pages = max(1, math.ceil(total_count / per_page)) if total_count else 1
+
+    try:
+        page = int(payload.get('page', 1))
+    except (TypeError, ValueError):
+        page = 1
+    page = max(1, page)
+
+    if page_unique or page_uniques or page_url:
+        page_variants = list(variants_qs)
+    else:
+        offset = (page - 1) * per_page
+        page_variants = list(variants_qs[offset:offset + per_page])
+
+    products = [_serialize_torob_variant(request, v) for v in page_variants]
+    return JsonResponse({
+        'count': total_count,
+        'max_pages': max_pages,
+        'products': products,
     })
 
 
