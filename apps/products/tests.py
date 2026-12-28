@@ -787,6 +787,9 @@ class TorobProductsApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
 
+        self.assertEqual(data['api_version'], 'torob_api_v3')
+        self.assertEqual(data['current_page'], 1)
+        self.assertEqual(data['total'], 2)
         self.assertEqual(data['count'], 2)
         self.assertEqual(data['max_pages'], 1)
         self.assertEqual(len(data['products']), 2)

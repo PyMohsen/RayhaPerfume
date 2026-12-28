@@ -679,6 +679,9 @@ def torob_products_api(request):
 
     products = [_serialize_torob_variant(request, v) for v in page_variants]
     return JsonResponse({
+        'api_version': 'torob_api_v3',
+        'current_page': page,
+        'total': total_count,
         'count': total_count,
         'max_pages': max_pages,
         'products': products,
