@@ -1,8 +1,10 @@
 import json
 import math
 from urllib.parse import parse_qs, unquote, urlparse
+from django.conf import settings
 from django.core.paginator import Paginator
 from django.http import JsonResponse
+from django.urls import reverse
 from django.utils.safestring import mark_safe
 from django.db.models import (
     Q, Count, Exists, OuterRef, Prefetch,
@@ -448,6 +450,49 @@ def product_detail_view(request, slug):
         .replace('&', '\\u0026')
     )
 
+    breadcrumb_items = [
+        {
+            '@type': 'ListItem',
+            'position': 1,
+            'name': 'خانه',
+            'item': f'https://{settings.SITE_DOMAIN}{reverse("core:home")}',
+        },
+        {
+            '@type': 'ListItem',
+            'position': 2,
+            'name': 'عطرها',
+            'item': f'https://{settings.SITE_DOMAIN}{reverse("products:list")}',
+        },
+    ]
+    if perfume.gender:
+        breadcrumb_items.append(
+            {
+                '@type': 'ListItem',
+                'position': 3,
+                'name': perfume.gender.name,
+                'item': f'https://{settings.SITE_DOMAIN}{reverse("products:list")}?gender={perfume.gender.slug}',
+            }
+        )
+    breadcrumb_items.append(
+        {
+            '@type': 'ListItem',
+            'position': len(breadcrumb_items) + 1,
+            'name': perfume.name,
+            'item': f'https://{settings.SITE_DOMAIN}{perfume.get_absolute_url()}',
+        }
+    )
+    breadcrumb_schema_payload = {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        'itemListElement': breadcrumb_items,
+    }
+    serialized_breadcrumb_schema = json.dumps(breadcrumb_schema_payload, ensure_ascii=False)
+    breadcrumb_schema_json = mark_safe(
+        serialized_breadcrumb_schema.replace('<', '\\u003c')
+        .replace('>', '\\u003e')
+        .replace('&', '\\u0026')
+    )
+
     context = {
         'perfume': perfume,
         'product_profile': build_product_profile(perfume),
@@ -463,6 +508,7 @@ def product_detail_view(request, slug):
         'product_url': product_url,
         'product_meta': product_meta,
         'product_schema_json': product_schema_json,
+        'breadcrumb_schema_json': breadcrumb_schema_json,
     }
     return render(request, 'products/product_detail.html', context)
 

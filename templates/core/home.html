@@ -3,6 +3,7 @@
 {% load product_tags %}
 
 {% block title %}خرید عطر و ادکلن اصل{% endblock %}
+{% block canonical %}<link rel="canonical" href="https://{{ site_domain }}{% url 'core:home' %}">{% endblock %}
 {% block meta_description %}فروشگاه اینترنتی عطر رایحا، مرجع تخصصی خرید انواع عطر و ادکلن اصل مردانه و زنانه، دکانت و تستر اورجینال با ضمانت اصالت کالا و ارسال سریع به سراسر کشور.{% endblock %}
 {% block extra_head %}
     <meta property="og:type" content="website">
@@ -27,6 +28,34 @@
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{{ site_settings.meta_title|default:'خرید عطر و ادکلن اصل | فروشگاه عطر رایحا' }}">
     <meta name="twitter:description" content="{{ site_settings.meta_description|default:'فروشگاه اینترنتی عطر رایحا، مرجع تخصصی خرید انواع عطر و ادکلن اصل مردانه و زنانه، دکانت و تستر اورجینال با ضمانت اصالت کالا و ارسال سریع به سراسر کشور.' }}">
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "Organization",
+          "@id": "https://{{ site_domain }}/#organization",
+          "name": "{{ site_settings.site_name|default:'عطر رایحا'|escapejs }}",
+          "url": "https://{{ site_domain }}/"
+        },
+        {
+          "@type": "WebSite",
+          "@id": "https://{{ site_domain }}/#website",
+          "url": "https://{{ site_domain }}/",
+          "name": "{{ site_settings.site_name|default:'عطر رایحا'|escapejs }}",
+          "inLanguage": "fa-IR",
+          "publisher": {
+            "@id": "https://{{ site_domain }}/#organization"
+          },
+          "potentialAction": {
+            "@type": "SearchAction",
+            "target": "https://{{ site_domain }}{% url 'products:list' %}?q={search_term_string}",
+            "query-input": "required name=search_term_string"
+          }
+        }
+      ]
+    }
+    </script>
 {% endblock %}
 {% block extra_css %}
 {% if latest_magazine_articles %}
@@ -45,7 +74,7 @@
                     {% if slider.link %}
                     <a href="{{ slider.link }}" class="hero-main-banner-link">
                     {% endif %}
-                        <img src="{{ slider.image.url }}" alt="{{ slider.title|default:'اسلایدر' }}">
+                        <img src="{{ slider.image.url }}" alt="{{ slider.title|default:'فروشگاه عطر رایحا' }}" fetchpriority="high" decoding="async">
                         {% if slider.title or slider.subtitle %}
                         <div class="hero-main-content">
                             {% if slider.title %}
@@ -65,7 +94,7 @@
                 {% endwith %}
             {% else %}
                 <a href="{% url 'products:list' %}?gender=زنانه" class="hero-main-banner-link">
-                    <img src="{% static 'images/spring_banner.png' %}" alt="طراوت روزهای بهاری">
+                    <img src="{% static 'images/spring_banner.png' %}" alt="طراوت روزهای بهاری" fetchpriority="high" decoding="async">
                     <div class="hero-main-content">
                         <h1 class="hero-main-title">طراوت روزهای بهاری</h1>
                         <p class="hero-main-subtitle">عطرهای خنک زنانه</p>
@@ -76,11 +105,11 @@
 
         <!-- Side Banners (Right) -->
         <div class="hero-side-banners">
-            <a href="/products/" class="hero-side-banner">
-                <img src="{% static 'images/snapp-torob-pay.jpg' %}" alt="خرید قسطی با اسنپ پی">
+            <a href="{% url 'products:list' %}" class="hero-side-banner">
+                <img src="{% static 'images/snapp-torob-pay.jpg' %}" alt="خرید قسطی با اسنپ پی" loading="lazy" decoding="async">
             </a>
             <a href="{% url 'core:faq' %}" class="hero-side-banner">
-                <img src="{% static 'images/faq_banner.jpg' %}" alt="سوالات متداول">
+                <img src="{% static 'images/faq_banner.jpg' %}" alt="سوالات متداول" loading="lazy" decoding="async">
             </a>
         </div>
     </div>

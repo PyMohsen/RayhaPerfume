@@ -3,6 +3,7 @@
 {% load product_tags %}
 
 {% block title %}{{ perfume.name }} - خرید و قیمت عطر {{ perfume.brand }}{% endblock %}
+{% block canonical %}<link rel="canonical" href="https://{{ site_domain }}{{ perfume.get_absolute_url }}">{% endblock %}
 {% block meta_description %}{{ perfume.seo_description }}{% endblock %}
 
 {% block extra_head %}
@@ -46,6 +47,7 @@
     {% endif %}
     <meta name="availability" content="{{ product_meta.availability }}">
     <script type="application/ld+json">{{ product_schema_json }}</script>
+    <script type="application/ld+json">{{ breadcrumb_schema_json }}</script>
 {% endblock %}
 
 {% block extra_css %}
@@ -76,7 +78,7 @@
                 <span class="product-badge unavailable-badge">ناموجود</span>
                 {% endif %}
                 {% if perfume.primary_image %}
-                <img src="{{ perfume.primary_image.image.url }}" alt="{{ perfume.name }}" id="main-image" class="gallery-main-img">
+                <img src="{{ perfume.primary_image.image.url }}" alt="{{ perfume.name }}" id="main-image" class="gallery-main-img" fetchpriority="high" decoding="async">
                 {% else %}
                 <div class="gallery-placeholder">
                     <svg width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" opacity="0.3">
@@ -91,6 +93,8 @@
                 <img src="{{ image.image.url }}" 
                      alt="{{ image.alt_text|default:perfume.name }}" 
                      class="gallery-thumb {% if image.is_primary %}active{% endif %}"
+                     loading="lazy"
+                     decoding="async"
                      onclick="document.getElementById('main-image').src=this.src; document.querySelectorAll('.gallery-thumb').forEach(t=>t.classList.remove('active')); this.classList.add('active');">
                 {% endfor %}
             </div>
@@ -327,7 +331,7 @@
                     <div class="review-header">
                         <div class="review-avatar">
                             {% if review.user.avatar %}
-                            <img src="{{ review.user.avatar.url }}" alt="{{ review.user.get_full_name }}">
+                            <img src="{{ review.user.avatar.url }}" alt="{{ review.user.full_name|default:'کاربر رایحا' }}" loading="lazy" decoding="async">
                             {% else %}
                             <span>{{ review.user.get_short_name|first }}</span>
                             {% endif %}
@@ -406,7 +410,7 @@
                         <div class="review-header">
                             <div class="review-avatar review-avatar-sm">
                                 {% if reply.user.avatar %}
-                                <img src="{{ reply.user.avatar.url }}" alt="{{ reply.user.get_full_name }}">
+                                <img src="{{ reply.user.avatar.url }}" alt="{{ reply.user.full_name|default:'کاربر رایحا' }}" loading="lazy" decoding="async">
                                 {% else %}
                                 <span>{{ reply.user.get_short_name|first }}</span>
                                 {% endif %}
