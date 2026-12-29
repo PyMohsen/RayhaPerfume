@@ -609,8 +609,8 @@ class ProductDetailTorobMetaAndSchemaTests(TestCase):
             schema['additionalProperty'],
             [{'@type': 'PropertyValue', 'name': 'حجم', 'value': '50 میلی لیتر'}],
         )
-        self.assertEqual(schema['offers']['price'], 3000000)
-        self.assertEqual(schema['offers']['priceCurrency'], 'IRT')
+        self.assertEqual(schema['offers']['price'], 30000000)
+        self.assertEqual(schema['offers']['priceCurrency'], 'IRR')
         self.assertEqual(schema['offers']['availability'], 'https://schema.org/InStock')
 
     def test_meta_tags_and_schema_fall_back_to_100ml_when_50ml_out_of_stock(self):
@@ -641,7 +641,7 @@ class ProductDetailTorobMetaAndSchemaTests(TestCase):
 
         schema = self._extract_json_ld(html)
         self.assertEqual(schema['sku'], 'SAUVAGE-100-IN')
-        self.assertEqual(schema['offers']['price'], 7000000)
+        self.assertEqual(schema['offers']['price'], 70000000)
         self.assertEqual(schema['offers']['availability'], 'https://schema.org/InStock')
         self.assertEqual(schema['additionalProperty'][0]['value'], '100 میلی لیتر')
 
@@ -692,7 +692,7 @@ class ProductDetailTorobMetaAndSchemaTests(TestCase):
         self.assertIn('?size=50">', html_50)
         schema_50 = self._extract_json_ld(html_50)
         self.assertEqual(schema_50['sku'], 'SAUVAGE-50')
-        self.assertEqual(schema_50['offers']['price'], 3600000)
+        self.assertEqual(schema_50['offers']['price'], 36000000)
         self.assertEqual(schema_50['offers']['availability'], 'https://schema.org/OutOfStock')
         self.assertTrue(schema_50['url'].endswith('?size=50'))
 
@@ -708,7 +708,7 @@ class ProductDetailTorobMetaAndSchemaTests(TestCase):
         self.assertIn('<td>100 میلی لیتر</td>', html_100)
         schema_100 = self._extract_json_ld(html_100)
         self.assertEqual(schema_100['sku'], 'SAUVAGE-100')
-        self.assertEqual(schema_100['offers']['price'], 7000000)
+        self.assertEqual(schema_100['offers']['price'], 70000000)
         self.assertEqual(schema_100['offers']['availability'], 'https://schema.org/InStock')
         self.assertTrue(schema_100['url'].endswith('?size=100'))
 

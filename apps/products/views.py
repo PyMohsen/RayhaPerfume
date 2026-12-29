@@ -432,8 +432,8 @@ def product_detail_view(request, slug):
         schema_payload['offers'] = {
             '@type': 'Offer',
             'url': product_url,
-            'priceCurrency': 'IRT',
-            'price': selected_variant.final_price,
+            'priceCurrency': 'IRR',
+            'price': selected_variant.final_price * 10,
             'availability': (
                 'https://schema.org/InStock'
                 if is_in_stock
