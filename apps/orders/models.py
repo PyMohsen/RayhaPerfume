@@ -220,6 +220,14 @@ class Order(models.Model):
         verbose_name='کد پیگیری پستی'
     )
 
+    torob_clid = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        db_index=True,
+        verbose_name='شناسه کلیک ترب',
+    )
+
     note = models.TextField(blank=True, verbose_name='یادداشت مشتری')
     admin_note = models.TextField(blank=True, verbose_name='یادداشت ادمین')
     return_reason = models.TextField(blank=True, verbose_name='علت درخواست مرجوع')
@@ -621,6 +629,13 @@ class PaymentSession(models.Model):
         verbose_name='کد تخفیف'
     )
     note = models.TextField(blank=True, verbose_name='یادداشت مشتری')
+    torob_clid = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        db_index=True,
+        verbose_name='شناسه کلیک ترب',
+    )
 
     payment_token = models.CharField(max_length=200, blank=True, verbose_name='توکن سپ')
     torob_payment_token = models.CharField(max_length=200, blank=True, verbose_name='توکن ترب‌پی')

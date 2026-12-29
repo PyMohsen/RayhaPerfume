@@ -526,6 +526,7 @@ def finalize_verified_session_payment(
             paid_at=timezone.now(),
             coupon_id=coupon_id,
             note=locked.note,
+            torob_clid=locked.torob_clid,
             **dict(order_fields),
         )
 

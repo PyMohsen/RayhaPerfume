@@ -37,12 +37,12 @@ class OrderAdmin(admin.ModelAdmin):
     list_filter = ('status', 'payment_method', 'created_at', 'province')
     search_fields = (
         'order_number', 'full_name', 'phone_number', 'ref_id',
-        'torob_transaction_id', 'snapppay_transaction_id', 'return_reason',
+        'torob_transaction_id', 'torob_clid', 'snapppay_transaction_id', 'return_reason',
     )
     readonly_fields = (
         'order_number', 'user', 'total_price', 'discount_amount',
         'coupon_discount', 'final_price', 'payment_token', 'payment_ref_num',
-        'ref_id', 'torob_payment_token', 'torob_transaction_id',
+        'ref_id', 'torob_payment_token', 'torob_transaction_id', 'torob_clid',
         'snapppay_payment_token', 'snapppay_transaction_id', 'snapppay_cart_id',
         'snapppay_admin_actions',
         'paid_at', 'return_image_preview', 'return_requested_at', 'pre_return_status', 'created_at', 'updated_at'
@@ -52,7 +52,7 @@ class OrderAdmin(admin.ModelAdmin):
 
     fieldsets = (
         ('اطلاعات سفارش', {
-            'fields': ('order_number', 'user', 'status', 'payment_method', 'note', 'admin_note')
+            'fields': ('order_number', 'user', 'status', 'payment_method', 'torob_clid', 'note', 'admin_note')
         }),
         ('اطلاعات مرجوعی', {
             'fields': ('return_reason', 'return_image', 'return_image_preview', 'return_requested_at', 'pre_return_status'),
@@ -530,11 +530,11 @@ class PaymentSessionAdmin(admin.ModelAdmin):
         'status', 'order', 'created_at'
     )
     list_filter = ('status', 'payment_method', 'created_at')
-    search_fields = ('session_key', 'user__phone_number', 'payment_token', 'torob_payment_token', 'snapppay_transaction_id')
+    search_fields = ('session_key', 'user__phone_number', 'payment_token', 'torob_payment_token', 'torob_clid', 'snapppay_transaction_id')
     readonly_fields = (
         'session_key', 'user', 'payment_method', 'address_data', 'items_data',
         'total_price', 'discount_amount', 'coupon_discount', 'shipping_cost',
-        'final_price', 'coupon', 'note', 'payment_token', 'torob_payment_token',
+        'final_price', 'coupon', 'note', 'torob_clid', 'payment_token', 'torob_payment_token',
         'snapppay_payment_token', 'snapppay_transaction_id',
         'status', 'order', 'gateway_admin_actions', 'created_at', 'updated_at'
     )

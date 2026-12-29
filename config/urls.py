@@ -20,6 +20,7 @@ from apps.magazine.sitemaps import (
 )
 from apps.core.views import robots_txt_view
 from apps.orders.views import direct_pay_view
+from apps.orders.torob_tracking import torob_order_tracking_view
 from apps.products.torob_api import torob_api_v3_products_view
 
 sitemaps = {
@@ -43,6 +44,8 @@ urlpatterns = [
     path('pay', direct_pay_view),
     path('torob_api/v3/products', torob_api_v3_products_view, name='torob_api_v3_products'),
     path('torob_api/v3/products/', torob_api_v3_products_view),
+    path('torob/v1/orders', torob_order_tracking_view, name='torob_v1_orders'),
+    path('torob/v1/orders/', torob_order_tracking_view),
     path('ckeditor5/', include('django_ckeditor_5.urls')),
 
     # SEO sitemap and robots.txt routes.

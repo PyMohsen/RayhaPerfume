@@ -140,6 +140,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'apps.orders.torob_tracking.TorobClidMiddleware',
 ]
 
 ROOT_URLCONF = 'config.urls'
@@ -305,6 +306,7 @@ TOROBPAY_PASSWORD = os.getenv('TOROBPAY_PASSWORD', '').strip()
 
 # Torob Product API v3 settings (Ed25519 public key from Torob docs).
 TOROB_API_VERIFY_TOKEN = _env_bool('TOROB_API_VERIFY_TOKEN', True)
+TOROB_ORDER_TRACKING_ENABLED = _env_bool('TOROB_ORDER_TRACKING_ENABLED', True)
 TOROB_API_PUBLIC_KEY = os.getenv(
     'TOROB_API_PUBLIC_KEY',
     (

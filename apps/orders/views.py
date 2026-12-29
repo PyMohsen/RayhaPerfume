@@ -30,6 +30,7 @@ from .forms import OrderReturnForm, DirectPaymentForm
 from .sep import SepPaymentService
 from .snapppay import SnappPayError, SnappPayService, SnappPayTerminalError, SnappPayTimeoutError
 from .torobpay import TorobPayError, TorobPayService, TorobPayTerminalError, TorobPayTimeoutError
+from .torob_tracking import get_torob_clid_from_request
 from .postex import PostexTrackingService
 from .eitaayar import (
     notify_admin_return_requested,
@@ -572,6 +573,7 @@ def create_order_view(request):
                 final_price=final_price,
                 coupon=coupon,
                 note=note,
+                torob_clid=get_torob_clid_from_request(request),
                 snapppay_transaction_id=snapppay_tx_id,
                 status=PaymentSession.Status.PENDING,
             )
