@@ -326,6 +326,8 @@ SNAPPPAY_PASSWORD = os.getenv('SNAPPPAY_PASSWORD', '').strip()
 SNAPPPAY_PAYMENT_METHOD_TYPES = os.getenv('SNAPPPAY_PAYMENT_METHOD_TYPES', '').strip()
 SNAPPPAY_FORCED_PAYMENT_METHOD_TYPES = os.getenv('SNAPPPAY_FORCED_PAYMENT_METHOD_TYPES', '').strip()
 SNAPPPAY_RETURN_URL = os.getenv('SNAPPPAY_RETURN_URL', '').strip()
+# Optional API key for SnappPay Search product feed (empty = open endpoint).
+SNAPPPAY_SEARCH_API_KEY = os.getenv('SNAPPPAY_SEARCH_API_KEY', '').strip()
 # Local-only test simulator; strictly disabled whenever DEBUG is False.
 SNAPPPAY_MOCK_MODE = (
     not IS_PRODUCTION

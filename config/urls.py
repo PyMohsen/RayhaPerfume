@@ -22,6 +22,7 @@ from apps.core.views import robots_txt_view
 from apps.orders.views import direct_pay_view
 from apps.orders.torob_tracking import torob_order_tracking_view
 from apps.products.torob_api import torob_api_v3_products_view
+from apps.products.snapppay_api import snapppay_product_feed_view
 
 sitemaps = {
     'static': StaticViewSitemap,
@@ -46,6 +47,8 @@ urlpatterns = [
     path('torob_api/v3/products/', torob_api_v3_products_view),
     path('torob/v1/orders', torob_order_tracking_view, name='torob_v1_orders'),
     path('torob/v1/orders/', torob_order_tracking_view),
+    path('snapppay/v1/product/feed', snapppay_product_feed_view, name='snapppay_product_feed'),
+    path('snapppay/v1/product/feed/', snapppay_product_feed_view),
     path('ckeditor5/', include('django_ckeditor_5.urls')),
 
     # SEO sitemap and robots.txt routes.
