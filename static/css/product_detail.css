@@ -282,7 +282,6 @@
 .fragrance-gauge[data-tone="spicy"] { --gauge-color: #df383e; }
 .fragrance-gauge[data-tone="sweet"] { --gauge-color: #d63883; }
 .fragrance-gauge[data-tone="cold"] { --gauge-color: #438dca; }
-.fragrance-gauge[data-tone="moderate"] { --gauge-color: #009b79; }
 .fragrance-gauge[data-tone="warm"] { --gauge-color: #d57937; }
 
 .fragrance-gauge-dial {

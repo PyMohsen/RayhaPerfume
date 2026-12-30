@@ -101,8 +101,10 @@ class ProductProfileTests(TestCase):
         self.assertContains(response, '۴۳٪')
         self.assertContains(response, 'stroke-dasharray: 60 100')
 
-        filtered = self.client.get(reverse('products:list'), {'nature': warm.slug})
-        self.assertIn(self.perfume, filtered.context['perfumes'])
+        filtered_warm = self.client.get(reverse('products:list'), {'nature': warm.slug})
+        self.assertNotIn(self.perfume, filtered_warm.context['perfumes'])
+        filtered_cold = self.client.get(reverse('products:list'), {'nature': self.perfume.nature.slug})
+        self.assertIn(self.perfume, filtered_cold.context['perfumes'])
 
     def test_score_fields_reject_out_of_range_percentages(self):
         from django.core.exceptions import ValidationError
@@ -258,3 +260,110 @@ class ProductProfileTests(TestCase):
 
         response = self.client.post(review_url, {'body': ''})
         self.assertRedirects(response, f'{self.url}#reviews', fetch_redirect_response=False)
+
+    def test_nature_filter_excludes_low_percent_nature_scores(self):
+        warm = Nature.objects.create(name='گرم')
+        cold_dominant = Perfume.objects.create(
+            name='عطر خنک',
+            slug='cold-dominant',
+            brand='رایحا',
+            description='<p>توضیحات</p>',
+            gender=self.perfume.gender,
+            nature=self.perfume.nature,
+        )
+        PerfumeNatureScore.objects.create(perfume=cold_dominant, nature=self.perfume.nature, percent=80)
+        PerfumeNatureScore.objects.create(perfume=cold_dominant, nature=warm, percent=20)
+
+        balanced = Perfume.objects.create(
+            name='عطر متعادل',
+            slug='balanced-perfume',
+            brand='رایحا',
+            description='<p>توضیحات</p>',
+            gender=self.perfume.gender,
+            nature=warm,
+        )
+        PerfumeNatureScore.objects.create(perfume=balanced, nature=self.perfume.nature, percent=50)
+        PerfumeNatureScore.objects.create(perfume=balanced, nature=warm, percent=50)
+
+        warm_filtered = list(self.client.get(reverse('products:list'), {'nature': warm.slug}).context['perfumes'])
+        self.assertNotIn(cold_dominant, warm_filtered)
+        self.assertIn(balanced, warm_filtered)
+
+        cold_filtered = list(self.client.get(reverse('products:list'), {'nature': self.perfume.nature.slug}).context['perfumes'])
+        self.assertIn(cold_dominant, cold_filtered)
+        self.assertIn(balanced, cold_filtered)
+
+    def test_remove_moderate_nature_migration_converts_to_balanced_warm_and_cold(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        moderate = Nature.objects.create(name='معتدل')
+        perfume = Perfume.objects.create(
+            name='عطر معتدل',
+            slug='moderate-perfume',
+            brand='رایحا',
+            description='<p>توضیحات</p>',
+            gender=self.perfume.gender,
+            nature=moderate,
+        )
+        PerfumeNatureScore.objects.create(perfume=perfume, nature=moderate, percent=100)
+
+        migration = import_module('apps.products.migrations.0008_remove_moderate_nature')
+        migration.remove_moderate_nature(apps, SimpleNamespace(connection=connection))
+
+        self.assertFalse(Nature.objects.filter(name='معتدل').exists())
+        scores = {
+            s.nature.name: s.percent
+            for s in PerfumeNatureScore.objects.filter(perfume=perfume).select_related('nature')
+        }
+        self.assertEqual(scores, {'گرم': 50, 'خنک': 50})
+        perfume.refresh_from_db()
+        self.assertIsNotNone(perfume.nature)
+        self.assertIn(perfume.nature.name, ('گرم', 'خنک'))
+
+    def test_import_perfume_percentages_command(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from django.core.management import call_command
+
+        Nature.objects.get_or_create(name='گرم', defaults={'slug': 'warm'})
+        scent = Scent.objects.create(name='مرکبات')
+        season = Season.objects.create(name='بهار')
+        taste = Taste.objects.create(name='شیرین')
+        PerfumeScentScore.objects.create(perfume=self.perfume, scent=scent, percent=100)
+        PerfumeSeasonScore.objects.create(perfume=self.perfume, season=season, percent=100)
+        PerfumeTasteScore.objects.create(perfume=self.perfume, taste=taste, percent=100)
+
+        payload = {
+            'perfumes': [
+                {
+                    'slug': self.perfume.slug,
+                    'name': self.perfume.name,
+                    'name_en': self.perfume.name_en,
+                    'nature': {'گرم': 75, 'خنک': 25},
+                    'scents': {'مرکبات': 82},
+                    'seasons': {'بهار': 68},
+                    'tastes': {'شیرین': 45},
+                }
+            ]
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            data_path = Path(tmpdir) / 'percentages.json'
+            data_path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+            call_command('update_perfume_percentages', '--import', str(data_path))
+
+        self.assertEqual(PerfumeScentScore.objects.get(perfume=self.perfume, scent=scent).percent, 82)
+        self.assertEqual(PerfumeSeasonScore.objects.get(perfume=self.perfume, season=season).percent, 68)
+        self.assertEqual(PerfumeTasteScore.objects.get(perfume=self.perfume, taste=taste).percent, 45)
+        nature_map = {
+            s.nature.name: s.percent
+            for s in PerfumeNatureScore.objects.filter(perfume=self.perfume).select_related('nature')
+        }
+        self.assertEqual(nature_map, {'گرم': 75, 'خنک': 25})
+        self.perfume.refresh_from_db()
+        self.assertEqual(self.perfume.nature.name, 'گرم')

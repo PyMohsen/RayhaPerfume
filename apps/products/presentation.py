@@ -112,7 +112,7 @@ def build_product_profile(perfume):
         ('ترش', 'sour'), ('تلخ', 'bitter'), ('تند', 'spicy'), ('شیرین', 'sweet'),
     ))
     natures = _scored_options(perfume.nature_scores.all(), 'nature', (
-        ('خنک', 'cold'), ('معتدل', 'moderate'), ('گرم', 'warm'),
+        ('خنک', 'cold'), ('گرم', 'warm'),
     ), legacy=perfume.nature)
     return {
         'scents': _scent_rows(perfume.scent_scores.all()),

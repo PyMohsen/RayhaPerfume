@@ -119,7 +119,8 @@ def product_list_view(request):
 
     if selected_natures:
         perfumes = perfumes.filter(
-            Q(natures__slug__in=selected_natures) | Q(nature__slug__in=selected_natures)
+            Q(nature_scores__nature__slug__in=selected_natures, nature_scores__percent__gte=50)
+            | Q(nature_scores__isnull=True, nature__slug__in=selected_natures)
         )
 
     if selected_tastes:

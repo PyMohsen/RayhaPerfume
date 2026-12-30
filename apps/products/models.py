@@ -99,7 +99,7 @@ class ScentFamily(models.Model):
 
 class Nature(models.Model):
     """
-    طبع عطر: گرم، سرد، معتدل
+    طبع عطر: گرم، خنک
     """
     name = models.CharField(max_length=50, verbose_name='نام')
     slug = models.SlugField(unique=True, allow_unicode=True, blank=True, verbose_name='اسلاگ')

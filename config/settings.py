@@ -341,6 +341,10 @@ if IS_PRODUCTION and _env_bool('SNAPPPAY_MOCK_MODE', False):
 SMS_API_KEY = os.getenv('SMS_API_KEY', '')
 SMS_TEMPLATE_ID = os.getenv('SMS_TEMPLATE_ID', '')
 
+# Google Gemini API (optional, used for perfume attribute percentage estimation)
+GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '').strip()
+GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash-lite').strip()
+
 # OTP codes may only be printed in a local development console when explicitly enabled.
 OTP_CONSOLE_DEBUG = False
 if IS_DEVELOPMENT:
