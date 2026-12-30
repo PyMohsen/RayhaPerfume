@@ -1,5 +1,22 @@
 {% load static %}
 {% load product_tags %}
+<div class="rn3-pay" id="rn3-pay">
+    <a class="rn3-link" href="{% url 'products:list' %}" aria-label="خرید قسطی با ترب‌پی یا اسنپ‌پی">
+        <span class="rn3-bg rn3-bg-torob" aria-hidden="true"></span>
+        <span class="rn3-bg rn3-bg-snapp" aria-hidden="true"></span>
+        <span class="rn3-state rn3-torob">
+            <span class="rn3-orn" aria-hidden="true"><i class="rn3-line"></i><i class="rn3-dia"></i></span>
+            <span class="rn3-core"><span class="rn3-text">خرید قسطی با</span><span class="rn3-pill">ترب‌پی</span></span>
+            <span class="rn3-orn" aria-hidden="true"><i class="rn3-dia"></i><i class="rn3-line"></i></span>
+        </span>
+        <span class="rn3-state rn3-snapp" aria-hidden="true">
+            <span class="rn3-orn"><i class="rn3-line"></i><i class="rn3-dia"></i></span>
+            <span class="rn3-core"><span class="rn3-text">خرید قسطی با</span><span class="rn3-pill">اسنپ‌پی</span></span>
+            <span class="rn3-orn"><i class="rn3-dia"></i><i class="rn3-line"></i></span>
+        </span>
+        <span class="rn3-sheen" aria-hidden="true"></span>
+    </a>
+</div>
 <!-- Floating Liquid Glass Navbar Container -->
 <header class="liquid-header-wrapper">
     <div class="floating-navbar-container">
@@ -263,3 +280,28 @@
         </div>
     </div>
 </header>
+<script>
+    (function () {
+        var promo = document.getElementById('rn3-pay');
+        var centerPill = document.querySelector('.glass-pill-main');
+        function alignPromo() {
+            if (!promo || !centerPill || window.innerWidth <= 767 || getComputedStyle(centerPill).display === 'none') {
+                if (promo) {
+                    promo.style.width = '';
+                    promo.style.left = '';
+                }
+                return;
+            }
+            var rect = centerPill.getBoundingClientRect();
+            promo.style.width = rect.width + 'px';
+            promo.style.left = (rect.left + rect.width / 2 - document.documentElement.clientWidth / 2) + 'px';
+        }
+        function updateHeaderPosition() {
+            document.body.classList.toggle('rn3-scrolled', window.scrollY > 24);
+        }
+        window.addEventListener('scroll', updateHeaderPosition, { passive: true });
+        window.addEventListener('resize', alignPromo);
+        alignPromo();
+        updateHeaderPosition();
+    })();
+</script>
