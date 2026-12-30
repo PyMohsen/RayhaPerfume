@@ -626,6 +626,36 @@ class OrderPaymentFlowTests(TestCase):
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.CANCELLED)
 
+    def test_return_request_hidden_and_blocked_when_processing(self):
+        """Return request button is hidden and POST is rejected when order is processing."""
+        order = Order.objects.create(
+            user=self.user,
+            order_number='RP-RET-PROC',
+            full_name='Test User',
+            phone_number='09123456789',
+            province='Tehran',
+            city='Tehran',
+            address='Street 1',
+            postal_code='1234567890',
+            total_price=100000,
+            final_price=100000,
+            status=Order.Status.PROCESSING,
+        )
+        self.assertFalse(order.can_return)
+
+        detail_url = reverse('orders:detail', kwargs={'order_number': order.order_number})
+        detail_response = self.client.get(detail_url)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertNotContains(detail_response, 'btnOpenReturnModal')
+        self.assertNotContains(detail_response, 'درخواست مرجوعی')
+
+        return_url = reverse('orders:request_return', kwargs={'order_number': order.order_number})
+        post_response = self.client.post(return_url, {'return_reason': 'علت مرجوعی در حال پردازش'})
+        self.assertRedirects(post_response, detail_url)
+
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PROCESSING)
+
     def test_return_request_by_another_user_returns_404(self):
         """User cannot submit return request on another user's order."""
         other_user = CustomUser.objects.create_user(

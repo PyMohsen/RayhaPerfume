@@ -330,7 +330,6 @@ class Order(models.Model):
     def can_return(self):
         """آیا سفارش قابل درخواست مرجوع است"""
         return self.status in [
-            self.Status.PROCESSING,
             self.Status.SHIPPED,
             self.Status.DELIVERED,
         ]
