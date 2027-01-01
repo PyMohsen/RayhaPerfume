@@ -65,6 +65,7 @@
             </div>
             <div>
                 <label for="id_coupon_discount" style="display: block; font-weight: 600; margin-bottom: 6px;">تخفیف کد تخفیف جدید (تومان)</label>
+                <input type="hidden" id="id_coupon_discount_mode" name="coupon_discount_mode" value="{{ coupon_discount_mode|default:'auto' }}">
                 <input type="number" id="id_coupon_discount" name="coupon_discount" value="{{ coupon_discount|unlocalize }}" min="0" required style="width: 100%; padding: 8px;">
                 <small>تخفیف به‌صورت خودکار بر اساس جمع اقلام پس از تخفیف محصول و پیش از ارسال محاسبه می‌شود. در صورت نیاز می‌توانید مبلغ را به‌صورت دستی ویرایش کنید.</small>
                 {% if not coupon and order.coupon_discount %}
@@ -100,8 +101,9 @@
     var qtyInputs = document.querySelectorAll('.snapppay-qty-input');
     var shippingInput = document.getElementById('id_shipping_cost');
     var couponInput = document.getElementById('id_coupon_discount');
+    var couponModeInput = document.getElementById('id_coupon_discount_mode');
     var preview = document.getElementById('snapppay-new-final-preview');
-    var couponTouched = false;
+    var couponTouched = (couponModeInput && couponModeInput.value === 'manual');
 
     function number(value) {
         return parseInt(value || '0', 10) || 0;
@@ -142,10 +144,17 @@
         }
     }
 
-    qtyInputs.forEach(function (inp) { inp.addEventListener('input', function () { couponTouched = false; recalc(); }); });
+    qtyInputs.forEach(function (inp) {
+        inp.addEventListener('input', function () {
+            couponTouched = false;
+            if (couponModeInput) couponModeInput.value = 'auto';
+            recalc();
+        });
+    });
     if (shippingInput) shippingInput.addEventListener('input', recalc);
     couponInput.addEventListener('input', function () {
         couponTouched = true;
+        if (couponModeInput) couponModeInput.value = 'manual';
         recalc();
     });
     recalc();

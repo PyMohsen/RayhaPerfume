@@ -272,14 +272,21 @@ class OrderAdmin(admin.ModelAdmin):
         error_message = ''
         shipping_cost = order.shipping_cost
         coupon_discount = calculate_coupon_discount(sum(item.final_price for item in items))
+        coupon_discount_mode = 'auto'
         submitted_quantities = {item.pk: item.quantity for item in items}
 
         if request.method == 'POST':
             try:
                 shipping_cost = int(request.POST.get('shipping_cost', order.shipping_cost))
-                coupon_discount = int(request.POST.get('coupon_discount', coupon_discount))
-                if shipping_cost < 0 or coupon_discount < 0:
+                if shipping_cost < 0:
                     raise ValueError('مقادیر مالی نمی‌توانند منفی باشند.')
+
+                requested_mode = request.POST.get('coupon_discount_mode', 'auto')
+                coupon_discount_mode = 'manual' if requested_mode == 'manual' else 'auto'
+                if coupon_discount_mode == 'manual':
+                    coupon_discount = int(request.POST.get('coupon_discount', coupon_discount))
+                    if coupon_discount < 0:
+                        raise ValueError('مقادیر مالی نمی‌توانند منفی باشند.')
 
                 updated_items_payload = []
                 new_total_price = 0
@@ -306,10 +313,14 @@ class OrderAdmin(admin.ModelAdmin):
 
                 if kept_count == 0:
                     raise ValueError('حداقل یک قلم باید در سفارش باقی بماند؛ برای حذف کامل سفارش از Cancel استفاده کنید.')
-                if coupon_discount > (new_total_price - new_item_discount):
+
+                new_subtotal = new_total_price - new_item_discount
+                if coupon_discount_mode == 'auto':
+                    coupon_discount = calculate_coupon_discount(new_subtotal)
+                elif coupon_discount > new_subtotal:
                     raise ValueError('تخفیف کد تخفیف نمی‌تواند از جمع اقلام بیشتر باشد.')
 
-                new_final_price = new_total_price - new_item_discount - coupon_discount + shipping_cost
+                new_final_price = new_subtotal - coupon_discount + shipping_cost
                 if new_final_price <= 0:
                     raise ValueError('مبلغ نهایی جدید باید بزرگ‌تر از صفر باشد.')
                 if new_final_price >= order.final_price:
@@ -394,6 +405,7 @@ class OrderAdmin(admin.ModelAdmin):
             'item_rows': item_rows,
             'shipping_cost': shipping_cost,
             'coupon_discount': coupon_discount,
+            'coupon_discount_mode': coupon_discount_mode,
             'coupon': coupon,
             'error_message': error_message,
             'back_url': change_url,
