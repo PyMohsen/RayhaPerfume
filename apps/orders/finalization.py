@@ -488,9 +488,12 @@ def finalize_verified_session_payment(
                 raise FinalizationConflict('Verified payment cannot finalize because coupon reservation is missing or expired.')
 
         # Lock variants in deterministic order before stock mutation.
-        variant_ids = [item['variant_id'] for item in content['items']]
+        variant_ids = sorted({item['variant_id'] for item in content['items']})
         variants = {
-            v.pk: v for v in PerfumeVariant.objects.select_for_update().filter(pk__in=variant_ids)
+            v.pk: v
+            for v in PerfumeVariant.objects.select_for_update()
+            .filter(pk__in=variant_ids)
+            .order_by('pk')
         }
 
         for item in content['items']:

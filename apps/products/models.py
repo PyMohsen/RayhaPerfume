@@ -687,6 +687,7 @@ class PerfumeVariant(models.Model):
     price = models.PositiveIntegerField(verbose_name='قیمت (تومان)')
     discount_percent = models.PositiveIntegerField(
         default=0,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
         verbose_name='درصد تخفیف',
         help_text='عدد بین ۰ تا ۱۰۰'
     )
@@ -705,6 +706,12 @@ class PerfumeVariant(models.Model):
         verbose_name_plural = 'واریانت‌های عطر'
         ordering = ['size']
         unique_together = ['perfume', 'size']
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(discount_percent__gte=0, discount_percent__lte=100),
+                name='products_perfumevariant_discount_percent_range',
+            ),
+        ]
 
     def __str__(self):
         return f'{self.perfume.name} - {self.get_size_display()}'
