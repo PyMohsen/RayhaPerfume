@@ -5,6 +5,7 @@
 (function () {
     var timerEl = document.getElementById('timer-count');
     var timerContainer = document.getElementById('otp-timer');
+    var resendForm = document.getElementById('resend-form');
     var resendLink = document.getElementById('resend-link');
 
     if (!timerEl) return;
@@ -18,7 +19,11 @@
         if (seconds <= 0) {
             clearInterval(interval);
             if (timerContainer) timerContainer.style.display = 'none';
-            if (resendLink) resendLink.style.display = 'inline-block';
+            if (resendForm) {
+                resendForm.style.display = 'block';
+            } else if (resendLink) {
+                resendLink.style.display = 'inline-block';
+            }
         }
     }, 1000);
 })();

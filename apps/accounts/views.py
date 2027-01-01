@@ -59,7 +59,10 @@ def login_view(request):
                 messages.warning(request, 'لطفاً ۶۰ ثانیه صبر کنید و دوباره تلاش کنید.')
                 return render(request, 'accounts/login.html', {'form': form})
 
-            OTPCode.create_otp(phone_number)
+            _otp, sent = OTPCode.create_otp(phone_number)
+            if not sent:
+                messages.error(request, 'ارسال پیامک تأیید انجام نشد. لطفاً لحظاتی دیگر دوباره تلاش کنید.')
+                return render(request, 'accounts/login.html', {'form': form})
 
             request.session['otp_phone'] = phone_number
 
@@ -99,17 +102,9 @@ def verify_otp_view(request):
         if form.is_valid():
             code = form.cleaned_data['code']
 
-            otp = OTPCode.objects.filter(
-                phone_number=phone_number,
-                code=code,
-                is_used=False,
-            ).first()
+            result = OTPCode.verify_and_consume(phone_number, code)
 
-            if otp and otp.is_valid:
-
-                otp.is_used = True
-                otp.save()
-
+            if result == 'valid':
                 user, created = CustomUser.objects.get_or_create(
                     phone_number=phone_number
                 )
@@ -135,11 +130,12 @@ def verify_otp_view(request):
                         # Return to the previous page or the home page.
                         next_url = _safe_next_url(request, request.session.pop('next', None))
                         return redirect(next_url or 'core:home')
+            elif result == 'expired':
+                messages.error(request, 'کد تأیید منقضی شده است. لطفاً دوباره تلاش کنید.')
+            elif result == 'too_many_attempts':
+                messages.error(request, 'تعداد تلاش‌های ناموفق بیش از حد مجاز است. لطفاً کد جدید دریافت کنید.')
             else:
-                if otp and otp.is_expired:
-                    messages.error(request, 'کد تأیید منقضی شده است. لطفاً دوباره تلاش کنید.')
-                else:
-                    messages.error(request, 'کد تأیید نامعتبر است.')
+                messages.error(request, 'کد تأیید نامعتبر است.')
     else:
         form = OTPVerifyForm()
 
@@ -149,9 +145,10 @@ def verify_otp_view(request):
     })
 
 
-@ratelimit(key='ip', rate='3/m', method='ALL', block=True)
+@require_POST
+@ratelimit(key='ip', rate='3/m', method='POST', block=True)
 def resend_otp_view(request):
-    """ارسال مجدد کد OTP"""
+    """ارسال مجدد کد OTP (فقط POST با CSRF)"""
     phone_number = request.session.get('otp_phone')
     if not phone_number:
         return redirect('accounts:login')
@@ -165,8 +162,11 @@ def resend_otp_view(request):
     if recent_otp:
         messages.warning(request, 'لطفاً ۶۰ ثانیه صبر کنید.')
     else:
-        OTPCode.create_otp(phone_number)
-        messages.success(request, 'کد تأیید جدید ارسال شد.')
+        _otp, sent = OTPCode.create_otp(phone_number)
+        if sent:
+            messages.success(request, 'کد تأیید جدید ارسال شد.')
+        else:
+            messages.error(request, 'ارسال مجدد پیامک تأیید انجام نشد. لطفاً لحظاتی دیگر دوباره تلاش کنید.')
 
     return redirect('accounts:verify_otp')
 

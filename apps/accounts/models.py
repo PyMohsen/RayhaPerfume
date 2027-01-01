@@ -1,9 +1,11 @@
+import hashlib
+import hmac
 import secrets
 from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from .managers import CustomUserManager
@@ -95,14 +97,21 @@ class OTPCode(models.Model):
     """
     مدل کد یکبار مصرف (OTP)
     برای احراز هویت با شماره موبایل
+    کد تأیید فقط به صورت هش (HMAC-SHA256) در پایگاه داده ذخیره می‌شود
     """
+    MAX_ATTEMPTS = 5
+
     phone_number = models.CharField(
         max_length=11,
         verbose_name='شماره موبایل'
     )
     code = models.CharField(
-        max_length=5,
-        verbose_name='کد تأیید'
+        max_length=128,
+        verbose_name='هش کد تأیید'
+    )
+    attempts = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name='تعداد تلاش ناموفق'
     )
     created_at = models.DateTimeField(
         auto_now_add=True,
@@ -126,7 +135,8 @@ class OTPCode(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.code:
-            self.code = self.generate_code()
+            raw_code = self.generate_code()
+            self.code = self.hash_code(self.phone_number, raw_code)
         if not self.expires_at:
             self.expires_at = timezone.now() + timedelta(minutes=2)
         super().save(*args, **kwargs)
@@ -136,6 +146,18 @@ class OTPCode(models.Model):
         """تولید کد ۵ رقمی تصادفی"""
         return str(secrets.randbelow(90000) + 10000)
 
+    @staticmethod
+    def hash_code(phone_number, raw_code):
+        """تولید هش HMAC-SHA256 از کد OTP با کلید SECRET_KEY پروژه"""
+        message = f'{phone_number}:{raw_code}'.encode('utf-8')
+        key = settings.SECRET_KEY.encode('utf-8')
+        return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+    def check_code(self, raw_code):
+        """مقایسه امن (constant-time) کد ورودی با هش ذخیره‌شده"""
+        expected_hash = self.hash_code(self.phone_number, raw_code)
+        return hmac.compare_digest(self.code, expected_hash)
+
     @property
     def is_expired(self):
         """بررسی انقضای کد"""
@@ -144,25 +166,80 @@ class OTPCode(models.Model):
     @property
     def is_valid(self):
         """بررسی معتبر بودن کد"""
-        return not self.is_used and not self.is_expired
+        return (
+            not self.is_used
+            and not self.is_expired
+            and self.attempts < self.MAX_ATTEMPTS
+        )
 
     @classmethod
     def create_otp(cls, phone_number):
         """
         ایجاد و ارسال کد OTP جدید
-        کدهای قبلی را غیرفعال می‌کند
+        کدهای قبلی را غیرفعال می‌کند و (otp, sent) برمی‌گرداند
         """
+        raw_code = cls.generate_code()
+        code_hash = cls.hash_code(phone_number, raw_code)
 
-        cls.objects.filter(
-            phone_number=phone_number,
-            is_used=False
-        ).update(is_used=True)
+        with transaction.atomic():
+            cls.objects.filter(
+                phone_number=phone_number,
+                is_used=False
+            ).update(is_used=True)
 
-        otp = cls.objects.create(phone_number=phone_number)
+            otp = cls.objects.create(
+                phone_number=phone_number,
+                code=code_hash,
+            )
 
-        cls.send_otp(phone_number, otp.code)
+        sent = bool(cls.send_otp(phone_number, raw_code))
+        if not sent:
+            cls.objects.filter(pk=otp.pk, is_used=False).update(is_used=True)
+            otp.is_used = True
 
-        return otp
+        return otp, sent
+
+    @classmethod
+    def verify_and_consume(cls, phone_number, raw_code):
+        """
+        اعتبارسنجی و مصرف اتمیک جدیدترین کد OTP فعال برای شماره موبایل
+        خروجی: 'valid' | 'expired' | 'too_many_attempts' | 'invalid'
+        """
+        now = timezone.now()
+        with transaction.atomic():
+            otp = (
+                cls.objects.select_for_update()
+                .filter(phone_number=phone_number, is_used=False)
+                .order_by('-created_at')
+                .first()
+            )
+            if not otp:
+                return 'invalid'
+
+            if now > otp.expires_at:
+                cls.objects.filter(pk=otp.pk, is_used=False).update(is_used=True)
+                return 'expired'
+
+            if otp.attempts >= cls.MAX_ATTEMPTS:
+                cls.objects.filter(pk=otp.pk, is_used=False).update(is_used=True)
+                return 'too_many_attempts'
+
+            if otp.check_code(raw_code):
+                updated = cls.objects.filter(
+                    pk=otp.pk,
+                    is_used=False,
+                    expires_at__gte=now,
+                ).update(is_used=True)
+                return 'valid' if updated == 1 else 'invalid'
+
+            new_attempts = otp.attempts + 1
+            update_kwargs = {'attempts': new_attempts}
+            if new_attempts >= cls.MAX_ATTEMPTS:
+                update_kwargs['is_used'] = True
+            cls.objects.filter(pk=otp.pk, is_used=False).update(**update_kwargs)
+            if new_attempts >= cls.MAX_ATTEMPTS:
+                return 'too_many_attempts'
+            return 'invalid'
 
     @staticmethod
     def send_otp(phone_number, code):

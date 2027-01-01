@@ -59,21 +59,21 @@ class SafeNextUrlTests(TestCase):
         self.assertEqual(self.client.session.get('next'), target)
 
     def test_unsafe_next_does_not_redirect_after_login(self):
-        with patch.object(OTPCode, 'send_otp', return_value=True):
+        with patch.object(OTPCode, 'send_otp', return_value=True) as mock_send:
             self.client.get(self.login_url, {'next': 'https://evil.example/steal'})
             self.client.post(self.login_url, {'phone_number': self.user.phone_number})
-            otp = OTPCode.objects.filter(phone_number=self.user.phone_number).latest('created_at')
-            response = self.client.post(self.verify_url, {'code': otp.code})
+            raw_code = mock_send.call_args[0][1]
+            response = self.client.post(self.verify_url, {'code': raw_code})
 
         self.assertRedirects(response, reverse('core:home'))
 
     def test_safe_next_redirects_after_login(self):
         target = reverse('cart:detail')
-        with patch.object(OTPCode, 'send_otp', return_value=True):
+        with patch.object(OTPCode, 'send_otp', return_value=True) as mock_send:
             self.client.get(self.login_url, {'next': target})
             self.client.post(self.login_url, {'phone_number': self.user.phone_number})
-            otp = OTPCode.objects.filter(phone_number=self.user.phone_number).latest('created_at')
-            response = self.client.post(self.verify_url, {'code': otp.code})
+            raw_code = mock_send.call_args[0][1]
+            response = self.client.post(self.verify_url, {'code': raw_code})
 
         self.assertRedirects(response, target)
 

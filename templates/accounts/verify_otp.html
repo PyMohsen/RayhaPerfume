@@ -76,7 +76,10 @@
         </script>
         <div class="auth-footer">
             <p class="otp-timer" id="otp-timer">ارسال مجدد کد تا <span id="timer-count">120</span> ثانیه دیگر</p>
-            <a href="{% url 'accounts:resend_otp' %}" class="auth-link resend-link" id="resend-link" style="display:none;">ارسال مجدد کد</a>
+            <form method="POST" action="{% url 'accounts:resend_otp' %}" id="resend-form" style="display:none;">
+                {% csrf_token %}
+                <button type="submit" class="auth-link resend-link" id="resend-link" style="background:none;border:none;padding:0;cursor:pointer;font:inherit;">ارسال مجدد کد</button>
+            </form>
             <a href="{% url 'accounts:login' %}" class="auth-link">تغییر شماره موبایل</a>
         </div>
     </div>
